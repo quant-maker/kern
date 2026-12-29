@@ -50,7 +50,7 @@ Colab 上训练（Free T4 足够）：
 输出目录里会有：
 
 - `pytorch_model.bin` / `config.json` / tokenizer 文件：以后继续训练或导出；
-- `reranker.onnx`：输入 `input_ids`、`attention_mask`，输出 `logits`；排序分数用 `logits[:, 1] - logits[:, 0]`（正样本概率 > 0.5 当且仅当该差 > 0；只排序时用 `logits[:, 1]` 也等价）。
+- `reranker.onnx`：输入 `input_ids`、`attention_mask`；BERT 系模型（Chinese-LERT / MiniRBT / UER）还会多一个 `token_type_ids`（context=0，candidate=1），手机端 tokenizer 要按同样分段给出。输出 `logits`，排序分数用 `logits[:, 1] - logits[:, 0]`（正样本概率 > 0.5 当且仅当该差 > 0；只排序时用 `logits[:, 1]` 也等价）。
 
 **还没做的手机端衔接**：App 需要加载 ONNX 模型 + 实现 BERT WordPiece 分词，然后对 Qwen3 生成的 3 条候选逐条打分并重排。这是下一步；训练脚本和 ONNX 先就绪。
 

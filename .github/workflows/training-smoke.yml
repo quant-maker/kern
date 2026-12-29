@@ -72,3 +72,6 @@ jobs:
             --epochs 1 --batch-size 2 --max-length 256 \
             --max-train-samples 4 --export-onnx
           test -f training/smoke_rr_out/reranker.onnx
+
+      - name: Verify reranker ONNX contract
+        run: python training/check_onnx.py training/smoke_rr_out/reranker.onnx

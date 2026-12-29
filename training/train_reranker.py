@@ -183,16 +183,24 @@ def main():
         model_to_export = trainer.model.to("cpu").eval()
         dummy = tokenizer("对方：你好\n我：你好\n候选回复：今天怎么样", "今天怎么样",
                           return_tensors="pt", truncation=True, max_length=64)
-        inputs = (dummy["input_ids"], dummy["attention_mask"])
+        # BERT-family models (Chinese-LERT / MiniRBT / UER) use segment ids to
+        # tell context from candidate. Keep them in the exported graph.
+        input_names = ["input_ids", "attention_mask"]
+        inputs = [dummy["input_ids"], dummy["attention_mask"]]
+        dynamic_axes = {
+            "input_ids": {0: "batch", 1: "seq"},
+            "attention_mask": {0: "batch", 1: "seq"},
+            "logits": {0: "batch"},
+        }
+        if "token_type_ids" in dummy:
+            input_names.append("token_type_ids")
+            inputs.append(dummy["token_type_ids"])
+            dynamic_axes["token_type_ids"] = {0: "batch", 1: "seq"}
         torch.onnx.export(
-            model_to_export, inputs, onnx_path,
-            input_names=["input_ids", "attention_mask"],
+            model_to_export, tuple(inputs), onnx_path,
+            input_names=input_names,
             output_names=["logits"],
-            dynamic_axes={
-                "input_ids": {0: "batch", 1: "seq"},
-                "attention_mask": {0: "batch", 1: "seq"},
-                "logits": {0: "batch"},
-            },
+            dynamic_axes=dynamic_axes,
             opset_version=14,
         )
         print("exported ONNX: %s (ranking score = logits[:, 1] - logits[:, 0])" % onnx_path)

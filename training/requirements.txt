@@ -3,6 +3,7 @@ transformers>=4.40
 accelerate
 peft
 bitsandbytes
+numpy
 scikit-learn
 onnx
 onnxruntime
