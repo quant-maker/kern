@@ -4,7 +4,7 @@
 
 > APK 由 GitHub Actions 构建。在仓库的 **Releases** 页面下载最新的 `build-*` 里的 `app-debug.apk` 即可。
 
-## 现在能做什么（0.1.1）
+## 现在能做什么（0.1.2）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -15,6 +15,7 @@
 - 本地学习数据采集：发送/采纳样本（上下文 → 我的回复）+ 候选组（3 条候选的选中/改写/忽略），分别导出 JSONL，供电脑上做 LoRA 微调或重排器训练
 - 训练闭环脚手架：`training/` 提供候选组→pairwise 数据、30M 重排器训练脚本、`generations`→3 行 SFT 数据 + QLoRA 脚本
 - 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
+- **可选候选重排**：导入 `reranker.onnx` 后，3 条 AI 候选会先经过 30M 级 ONNX 重排器打分再排序（不导入则保持原顺序）
 - 密码框/隐私输入框自动禁用 AI 生成和记录
 
 ## 安装与首次设置
@@ -41,6 +42,12 @@
 
 首次加载模型需要几秒到十几秒；生成 3 条候选一般需要十几秒（取决于机型和模型）。之后会复用已加载的模型。
 
+## 候选重排（可选）
+
+设置 → 候选重排 → 导入 `reranker.onnx` → 勾选“启用候选重排”。之后每次生成的 3 条 AI 候选会先用 30M 级中文编码器打分，再按 `logits[1] - logits[0]` 从高到低排序展示；不导入或加载失败时保持原顺序，不影响基础输入法。
+
+App 内置 BERT 中文词表（21128 词，Chinese-LERT/UER/MiniRBT 共用同一份 `vocab.txt`）。**Chinese-LERT 默认分词小写开启；如果训练用 UER（tokenizer `do_lower_case=false`），请在设置里关闭“分词时小写”。** 重排模型输出契约是 `input_ids` + `attention_mask`（BERT 系还含 `token_type_ids`），与 `training/check_onnx.py` 校验的一致。
+
 ## 隐私
 
 - 只有下载模型时会联网。
@@ -60,6 +67,8 @@ android/                         Android 工程（Java，无 AndroidX/Compose �
     ChatReaderService.java       无障碍读取聊天窗口
     ChatStore.java               SQLite：snapshots / examples / generations
     PromptBuilder.java           聊天记录 → ChatML prompt；解析 3 条候选
+    Reranker.java                可选 30M ONNX 重排器（ONNX Runtime）
+    WordPieceTokenizer.java      纯 Java BERT WordPiece 分词 + 中文词表
     ReplyEngine.java             llama 单线程队列、加载/取消/流式
     LlamaBridge.java             JNI 声明
     ModelManager.java            ModelScope 下载 / GGUF 导入
@@ -96,12 +105,13 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 - 拼音引擎目前是精确拼音词典（输入完整拼音后选词），还没有整句 DP、模糊音、云输入。
 - 没有自动发送，发送键行为取决于聊天 App 对 Enter/IME_ACTION 的处理。
 - 首次上真机后需要看 `诊断` 卡片里的“最近抓取”来确认各 App 的无障碍输出。
-- 30M 重排器 / QLoRA 训练脚本已备（`training/`）；DPO 脚本尚未写；这些训练脚本需要先在 Colab 实跑验证。
+- 30M 重排器 / QLoRA 训练脚本已备（`training/`）；重排器已接进 App（设置里导入 `reranker.onnx` 即可启用）。DPO 脚本尚未写；这些训练脚本需要先在 Colab 实跑验证。
 
 ## 致谢 / 许可
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT），本仓库内置了裁剪后的源码
 - Qwen3 模型：遵循其各自许可
+- 重排器 BERT 中文词表来自 [hfl/chinese-lert-small](https://huggingface.co/hfl/chinese-lert-small)（Apache-2.0）
 - 词典构建使用 [jieba](https://github.com/fxsjy/jieba) 词频和 [pypinyin](https://github.com/mozillazg/python-pinyin) 读音
 
 本仓库代码采用 MIT License，见 `LICENSE`。

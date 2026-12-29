@@ -155,7 +155,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     public void onFinishInputView(boolean finishingInput) {
         keyboardVisible = false;
         main.removeCallbacks(autoRunnable);
-        if (generating) cancelGeneration();
+        cancelGeneration();
         finalizePendingGeneration();
         super.onFinishInputView(finishingInput);
     }
@@ -520,8 +520,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     }
 
     private void cancelGeneration() {
-        if (!generating) return;
         genSeq++;
+        if (!generating) return;
         generating = false;
         ReplyEngine.get().cancel();
         if (btnAi != null) btnAi.setText("✨ AI 回复");
@@ -628,7 +628,25 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                                     showAiStatus("模型没给出可用候选，再点一次试试");
                                     return;
                                 }
-                                showAiCards(cands, contextJson);
+                                if (Reranker.isEnabled(ImeService.this)) {
+                                    showAiStatus("正在重排候选…");
+                                    final List<String> toRank = cands;
+                                    io.execute(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            final List<String> ordered = Reranker.rank(ImeService.this, contextJson, toRank);
+                                            main.post(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    if (seq != genSeq) return;
+                                                    showAiCards(ordered, contextJson);
+                                                }
+                                            });
+                                        }
+                                    });
+                                } else {
+                                    showAiCards(cands, contextJson);
+                                }
                             }
                         });
                     }

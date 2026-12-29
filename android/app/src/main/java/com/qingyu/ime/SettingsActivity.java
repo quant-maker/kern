@@ -49,14 +49,15 @@ public class SettingsActivity extends Activity {
     private static final int REQ_EXPORT = 41;
     private static final int REQ_IMPORT = 42;
     private static final int REQ_EXPORT_GEN = 43;
+    private static final int REQ_IMPORT_RERANK = 44;
     private static final int TEXT = 0xFF1D2230;
     private static final int MUTED = 0xFF6B7280;
     private static final int ACCENT = 0xFF5B5BD6;
 
     private LinearLayout root;
     private LinearLayout modelContainer;
-    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag;
-    private CheckBox autoCheck;
+    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank;
+    private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
     private final Runnable refreshTask = new Runnable() {
@@ -84,6 +85,7 @@ public class SettingsActivity extends Activity {
         buildHeader();
         buildSetup();
         buildModels();
+        buildReranker();
         buildLearning();
         buildDiagnostics();
         buildFooter();
@@ -112,7 +114,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("轻语", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.1.1 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 LLM 输入法 · 0.1.2 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -186,6 +188,64 @@ public class SettingsActivity extends Activity {
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, dp(8), 0, 0);
         card.addView(note);
+    }
+
+    private void buildReranker() {
+        LinearLayout card = card("候选重排（可选）");
+        tvRerank = tv("", 13, MUTED, false);
+        tvRerank.setPadding(0, dp(4), 0, dp(4));
+        card.addView(tvRerank);
+
+        TextView note = tv("用 30M 重排器给 3 条 AI 候选打分后重新排序。需要先在 Colab 训练并导出 reranker.onnx；不导入时保持原顺序。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, 0, 0, dp(6));
+        card.addView(note);
+
+        rerankCheck = new CheckBox(this);
+        rerankCheck.setText("启用候选重排");
+        rerankCheck.setTextSize(14);
+        rerankCheck.setTextColor(TEXT);
+        rerankCheck.setPadding(0, dp(2), 0, dp(2));
+        rerankCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                App.prefs(SettingsActivity.this).edit().putBoolean(Reranker.PREF_ENABLED, isChecked).apply();
+                Reranker.reset();
+                refreshAll();
+            }
+        });
+        card.addView(rerankCheck);
+
+        rerankLowerCheck = new CheckBox(this);
+        rerankLowerCheck.setText("分词时小写（Chinese-LERT 开；UER 关）");
+        rerankLowerCheck.setTextSize(14);
+        rerankLowerCheck.setTextColor(TEXT);
+        rerankLowerCheck.setPadding(0, dp(2), 0, dp(2));
+        rerankLowerCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                App.prefs(SettingsActivity.this).edit().putBoolean(Reranker.PREF_LOWERCASE, isChecked).apply();
+                Reranker.reset();
+                refreshAll();
+            }
+        });
+        card.addView(rerankLowerCheck);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "导入 reranker.onnx", new Runnable() {
+            @Override
+            public void run() {
+                pickRerankerFile();
+            }
+        });
+        addChip(row, "测试重排", new Runnable() {
+            @Override
+            public void run() {
+                testReranker();
+            }
+        });
+        card.addView(row);
     }
 
     private void buildLearning() {
@@ -363,6 +423,7 @@ public class SettingsActivity extends Activity {
         }
 
         renderModels();
+        refreshRerank();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
         autoCheck.setChecked(App.autoSuggest(this));
         tvDiag.setText(buildDiag());
@@ -377,6 +438,20 @@ public class SettingsActivity extends Activity {
         } catch (Throwable e) {
             return 0;
         }
+    }
+
+    private void refreshRerank() {
+        if (tvRerank == null) return;
+        boolean has = Reranker.hasModel(this);
+        boolean enabled = App.prefs(this).getBoolean(Reranker.PREF_ENABLED, false);
+        String s = has
+                ? "重排模型已导入（" + ModelManager.humanSize(new File(Reranker.modelPath(this)).length()) + "）"
+                : "未导入 reranker.onnx";
+        if (enabled) s += has ? " · 已启用" : " · 已勾选但未导入";
+        if (Reranker.lastError() != null) s += " · " + Reranker.lastError();
+        tvRerank.setText(s);
+        rerankCheck.setChecked(enabled);
+        rerankLowerCheck.setChecked(Reranker.isLowercase(this));
     }
 
     private int storeGenerationCount() {
@@ -561,6 +636,42 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    private void pickRerankerFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT_RERANK);
+        } catch (Throwable e) {
+            toast("无法打开文件选择器");
+        }
+    }
+
+    private void testReranker() {
+        if (!Reranker.hasModel(this)) {
+            toast("还没有导入 reranker.onnx");
+            return;
+        }
+        final String ctx = "[{\"mine\":false,\"text\":\"今晚有空吗？\"},{\"mine\":true,\"text\":\"有啊，怎么了\"}]";
+        final List<String> cands = Arrays.asList("可以，几点？", "我看看安排", "今晚可能不行");
+        toast("正在测试重排…");
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<String> ordered = Reranker.rank(SettingsActivity.this, ctx, cands);
+                final String err = Reranker.lastError();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String s = "重排结果：" + ordered.get(0) + " / " + ordered.get(1) + " / " + ordered.get(2);
+                        if (err != null) s += "（" + err + "）";
+                        toast(s);
+                    }
+                });
+            }
+        });
+    }
+
     private void exportTrainingData() {
         try {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -598,6 +709,8 @@ public class SettingsActivity extends Activity {
             doExportGenerations(uri);
         } else if (requestCode == REQ_IMPORT) {
             doImport(uri);
+        } else if (requestCode == REQ_IMPORT_RERANK) {
+            doImportReranker(uri);
         }
     }
 
@@ -723,6 +836,44 @@ public class SettingsActivity extends Activity {
         });
     }
 
+    private void doImportReranker(final Uri uri) {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File dst = new File(App.modelsDir(SettingsActivity.this), Reranker.FILE_NAME);
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new IllegalStateException("无法读取文件");
+                    BufferedInputStream bis = new BufferedInputStream(in);
+                    BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(dst));
+                    byte[] buf = new byte[1024 * 1024];
+                    int r;
+                    while ((r = bis.read(buf)) > 0) bos.write(buf, 0, r);
+                    bos.flush();
+                    bos.close();
+                    bis.close();
+                    Reranker.reset();
+                    App.prefs(SettingsActivity.this).edit().putBoolean(Reranker.PREF_ENABLED, true).apply();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("已导入 reranker.onnx 并启用候选重排");
+                            refreshAll();
+                        }
+                    });
+                } catch (Throwable e) {
+                    final String msg = "导入重排模型失败：" + e.getMessage();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(msg);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
     private String queryName(Uri uri) {
         try (android.database.Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME},
                 null, null, null)) {
@@ -742,6 +893,10 @@ public class SettingsActivity extends Activity {
         sb.append('\n');
         sb.append("模型目录: ").append(App.modelsDir(this).getAbsolutePath()).append('\n');
         sb.append("无障碍: ").append(ChatReaderService.isEnabled(this) ? "开" : "关").append('\n');
+        sb.append("重排: ").append(Reranker.hasModel(this) ? "已导入" : "未导入");
+        sb.append(App.prefs(this).getBoolean(Reranker.PREF_ENABLED, false) ? " / 已启用" : " / 未启用");
+        if (Reranker.lastError() != null) sb.append(" / ").append(Reranker.lastError());
+        sb.append('\n');
         sb.append("学习数据: ").append(storeCount()).append(" 条样本 / ")
                 .append(storeGenerationCount()).append(" 组候选\n");
         long ts = App.prefs(this).getLong("debug_capture_ts", 0);

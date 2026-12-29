@@ -116,7 +116,7 @@
 电脑端（现在/规划）：
 
 - **重排器（已提供脚本）**：`training/prepare_reranker_data.py` 把 `generations` 转成 pairwise 数据，保持同一候选组不跨 train/val；`training/train_reranker.py` 训练 15M~30M 中文编码器，默认 `hfl/chinese-lert-small`（约 15M，Apache-2.0），可换成 `uer/chinese_roberta_L-6_H-512`（约 30M，license 未声明）或 `hfl/minirbt-h288`（约 12M）。T4 可训，可导出 ONNX。
-- **手机端重排（规划）**：App 加载 ONNX + 实现 BERT WordPiece 分词，对 Qwen3 的 3 条候选逐条打分后重排。这是重排器路线的下一步。
+- **手机端重排（已接入，可选）**：App 用 ONNX Runtime Android 1.23.2 加载 `reranker.onnx`，内置 BERT 中文 `vocab.txt` 和纯 Java WordPiece 分词器，对 Qwen3 的 3 条候选逐条打分后重排（`logits[1]-logits[0]`）。Chinese-LERT 默认分词小写，UER 可在设置里关掉；未启用/加载失败时保持原顺序。模型由用户通过 SAF 导入，不改网络行为。
 - **QLoRA（已提供脚本）**：`training/prepare_sft_data.py` 从 `generations` 生成“3 行候选”目标（选中的回复第一行 + 另外两条候选），prompt 与 App 的 ChatML/3 行指令一致，可选 `--examples` 复现 App 的 RAG 风格段；`training/train_lora.py` 做 4-bit QLoRA，输出 PEFT adapter，`--merge` 可合并为 fp16 模型，之后用 llama.cpp 转换器转 GGUF。`examples` 只用于 RAG/重排器，不做单条回复的 SFT，避免训练和推理格式不一致。
 - **手机导入**：模型管理已支持导入 GGUF；后续再加上 llama.cpp LoRA adapter 加载（`llama_adapter_lora_init`），这样只需推送几十 MB 的 adapter。训练脚本与用法见 `training/README.md`。
 
@@ -165,5 +165,5 @@ create table generations (
 2. **OCR 兜底**：`AccessibilityService.takeScreenshot()`（API 30+）+ ML Kit 中文文字识别。会显著增加 APK 体积和依赖，等文本节点路线确认不行再上。
 3. **拼音**：精确拼音词典能满足基本输入；整句 DP / 模糊音 / 简拼后续加。当前词频来自 jieba，长尾短语会混入候选；可以在设置里加“候选数量”，或改用更干净的词频表。
 4. **推理速度**：CPU 4B Q4 的 token/s 还没在 Find X10 实测；如果慢，默认切 1.7B，或尝试 `GGML_CPU_ARM_ARCH` 的 v9 微架构、Q4_0、更小 ctx。
-5. **在线学习**：候选组已从 0.1.1 起落库（selected/edited/ignored + 候选文本）。30M 重排器、QLoRA 的数据准备 + Colab 训练脚本已提供，并且数据→训练→合并→ONNX 链路已通过 CPU smoke test（tiny 模型）；下一步是真实模型在 Colab 实跑、手机端 ONNX 重排接入，以及 DPO 脚本。
+5. **在线学习**：候选组已从 0.1.1 起落库（selected/edited/ignored + 候选文本）。30M 重排器、QLoRA 的数据准备 + Colab 训练脚本已提供，并且数据→训练→合并→ONNX 链路已通过 CPU smoke test（tiny 模型）；0.1.2 起 App 已可选加载 `reranker.onnx`（ONNX Runtime + WordPiece）对候选重排。下一步是真实模型在 Colab 实跑、DPO 脚本和真机验证。
 6. **自动发送**：明确不做默认自动发送；未来可加“长按发送键 = 生成并发送”的显式选择。
