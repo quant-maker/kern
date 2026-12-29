@@ -6,15 +6,12 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
-import java.util.PriorityQueue;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Tiny prefix-dictionary pinyin engine. The dictionary is sorted by pinyin and
- * loaded once at keyboard start; queries use binary search + a bounded heap.
+ * Tiny pinyin word dictionary. Entries are keyed by the full pinyin of a word,
+ * sorted by pinyin then frequency; queries are exact lookups (binary search).
  */
 public final class PinyinEngine {
     private static final String TAG = "QingyuPinyin";
@@ -93,37 +90,14 @@ public final class PinyinEngine {
     }
 
     public List<Word> query(String input, final int limit) {
-        if (!ready || input == null || input.isEmpty()) return Collections.emptyList();
+        if (!ready || input == null || input.isEmpty()) return java.util.Collections.emptyList();
+        ArrayList<Word> out = new ArrayList<>();
         int start = lowerBound(input);
-        final Comparator<Word> byFreq = new Comparator<Word>() {
-            @Override
-            public int compare(Word a, Word b) {
-                int c = Integer.compare(a.freq, b.freq);
-                if (c != 0) return c;
-                return a.word.compareTo(b.word);
-            }
-        };
-        PriorityQueue<Word> heap = new PriorityQueue<>(limit + 1, byFreq);
         for (int i = start; i < pinyins.length; i++) {
-            String p = pinyins[i];
-            if (!p.startsWith(input)) break;
-            Word w = new Word(words[i], p, freqs[i]);
-            if (heap.size() < limit) {
-                heap.add(w);
-            } else if (w.freq > heap.peek().freq) {
-                heap.poll();
-                heap.add(w);
-            }
+            if (!pinyins[i].equals(input)) break;
+            out.add(new Word(words[i], pinyins[i], freqs[i]));
+            if (out.size() >= limit) break;
         }
-        ArrayList<Word> out = new ArrayList<>(heap);
-        Collections.sort(out, new Comparator<Word>() {
-            @Override
-            public int compare(Word a, Word b) {
-                int c = Integer.compare(b.freq, a.freq);
-                if (c != 0) return c;
-                return Integer.compare(a.pinyin.length(), b.pinyin.length());
-            }
-        });
         return out;
     }
 

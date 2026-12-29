@@ -96,6 +96,12 @@ public class SettingsActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        if (main != null) main.removeCallbacks(refreshTask);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         if (io != null) io.shutdownNow();
         if (main != null) main.removeCallbacks(refreshTask);
@@ -338,7 +344,7 @@ public class SettingsActivity extends Activity {
 
         if (ModelManager.defaultModelId(this).isEmpty()) {
             for (ModelManager.Model m : ModelManager.BUILTIN) {
-                if (ModelManager.fileFor(this, m).isFile()) {
+                if (ModelManager.isReady(this, m)) {
                     ModelManager.setDefault(this, m.id);
                     break;
                 }
@@ -364,7 +370,7 @@ public class SettingsActivity extends Activity {
 
     private boolean anyDownloadRunning() {
         for (ModelManager.Model m : ModelManager.BUILTIN) {
-            if (ModelManager.fileFor(this, m).isFile()) continue;
+            if (ModelManager.isReady(this, m)) continue;
             int s = ModelManager.downloadStatus(this, m);
             if (s == DownloadManager.STATUS_RUNNING || s == DownloadManager.STATUS_PENDING) return true;
         }
@@ -385,7 +391,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void addModelRow(LinearLayout container, final ModelManager.Model m, boolean current) {
-        boolean exists = ModelManager.fileFor(this, m).isFile();
+        boolean exists = ModelManager.isReady(this, m);
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setPadding(0, dp(10), 0, dp(10));

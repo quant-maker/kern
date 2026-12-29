@@ -11,6 +11,7 @@
 .bootstrap/native-build.log
 .bootstrap/create_repo.sh
 .bootstrap/askpass.sh
+.bootstrap/gh_*.sh
 .bootstrap/wsl_git_push.sh
 
 # Android / Gradle

@@ -65,6 +65,6 @@ public final class App {
     }
 
     public static int contextSize(Context c) {
-        return 2048;
+        return 3072;
     }
 }

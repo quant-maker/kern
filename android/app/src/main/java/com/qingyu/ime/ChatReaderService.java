@@ -146,6 +146,7 @@ public class ChatReaderService extends AccessibilityService {
 
         final ArrayList<ChatStore.Msg> msgs = new ArrayList<>();
         final StringBuilder hash = new StringBuilder();
+        hash.append(pkg).append('|');
         long ts = System.currentTimeMillis();
         for (Row r : cleaned) {
             int cx = (r.left + r.right) / 2;
@@ -173,9 +174,10 @@ public class ChatReaderService extends AccessibilityService {
                 } catch (Throwable e) {
                     Log.e(TAG, "saveSnapshot failed", e);
                 }
+                // notify only after the DB write, so the IME reads fresh context
+                ImeService.onContextUpdated(pkg);
             }
         });
-        ImeService.onContextUpdated(pkg);
     }
 
     private void collect(AccessibilityNodeInfo node, List<Row> out, int depth) {

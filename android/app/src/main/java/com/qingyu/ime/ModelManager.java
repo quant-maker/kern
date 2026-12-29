@@ -57,10 +57,20 @@ public final class ModelManager {
         return new File(App.modelsDir(c), m.fileName);
     }
 
+    /** A file only counts once it is large enough to not be a failed/partial download. */
+    public static boolean isReady(Context c, Model m) {
+        File f = fileFor(c, m);
+        if (!f.isFile()) return false;
+        if (m.builtIn) {
+            return f.length() > m.sizeMb * 1024L * 1024L * 9L / 10L;
+        }
+        return f.length() > 1024L * 1024L;
+    }
+
     public static java.util.List<Model> allModels(Context c) {
         java.util.ArrayList<Model> out = new java.util.ArrayList<>();
         for (Model m : BUILTIN) {
-            if (fileFor(c, m).isFile()) out.add(m);
+            if (isReady(c, m)) out.add(m);
         }
         // imported GGUF files
         File[] files = App.modelsDir(c).listFiles();
@@ -89,7 +99,7 @@ public final class ModelManager {
         String id = p.getString("model_id", "");
         if (resolvePath(c, id) != null) return id;
         for (Model m : BUILTIN) {
-            if (fileFor(c, m).isFile()) return m.id;
+            if (isReady(c, m)) return m.id;
         }
         for (Model m : allModels(c)) return m.id;
         return "";
@@ -108,7 +118,7 @@ public final class ModelManager {
         for (Model m : BUILTIN) {
             if (m.id.equals(id)) {
                 File f = fileFor(c, m);
-                return f.isFile() ? f.getAbsolutePath() : null;
+                return isReady(c, m) ? f.getAbsolutePath() : null;
             }
         }
         return null;
@@ -152,7 +162,8 @@ public final class ModelManager {
     public static String download(Context c, Model m) {
         if (m.url == null) return "这个模型没有下载地址";
         File f = fileFor(c, m);
-        if (f.isFile()) return null;
+        if (isReady(c, m)) return null;
+        if (f.isFile()) f.delete();
         android.app.DownloadManager dm = (android.app.DownloadManager) c.getSystemService(Context.DOWNLOAD_SERVICE);
         if (dm == null) return "系统下载服务不可用";
         try {

@@ -49,6 +49,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private boolean shift = false;
     private boolean generating = false;
     private boolean keyboardVisible = false;
+    private boolean autoTried = false;
     private int genSeq = 0;
     private String activeApp = "";
     private EditorInfo currentEditor;
@@ -57,7 +58,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         @Override
         public void run() {
             if (!keyboardVisible || generating) return;
+            if (!App.autoSuggest(ImeService.this)) return;
             if (aiScroll != null && aiScroll.getVisibility() == View.VISIBLE) return;
+            if (store.getSnapshot(activeApp).isEmpty()) return;
+            autoTried = true;
             generate(false);
         }
     };
@@ -123,6 +127,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         composing.setLength(0);
         candidates.clear();
         shift = false;
+        autoTried = false;
         if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
         clearAiBar();
         renderCandidates();
@@ -175,6 +180,12 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             @Override
             public void run() {
                 s.updateContextLabel();
+                if (App.autoSuggest(s) && s.keyboardVisible && !s.generating && !s.autoTried
+                        && !s.isSensitive(s.currentEditor) && s.aiScroll != null
+                        && s.aiScroll.getVisibility() != View.VISIBLE) {
+                    s.main.removeCallbacks(s.autoRunnable);
+                    s.main.postDelayed(s.autoRunnable, 350);
+                }
             }
         });
     }
@@ -185,9 +196,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         int var = info.inputType & InputType.TYPE_MASK_VARIATION;
         if (cls == InputType.TYPE_CLASS_TEXT && (var == InputType.TYPE_TEXT_VARIATION_PASSWORD
                 || var == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-                || var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                || var == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT)) {
+                || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) {
             return true;
         }
         if (cls == InputType.TYPE_CLASS_NUMBER && var == InputType.TYPE_NUMBER_VARIATION_PASSWORD) return true;
@@ -442,6 +451,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     }
 
     private void recordExample(String reply) {
+        if (!App.isTargetApp(activeApp)) return;
         final List<ChatStore.Msg> snap = store.getSnapshot(activeApp);
         final String ctx = ChatStore.snapshotJson(snap);
         final String app = activeApp;
@@ -551,6 +561,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                                 }
                                 if (code == -3) {
                                     showAiStatus("已取消");
+                                    return;
+                                }
+                                if (code == -2) {
+                                    showAiStatus("上下文太长了，先少复制一点对话再试");
                                     return;
                                 }
                                 if (code != 0) {

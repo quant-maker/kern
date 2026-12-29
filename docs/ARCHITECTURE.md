@@ -19,7 +19,7 @@
 │                                                                    │
 │  ImeService (InputMethodService)                                   │
 │   ├─ KeyboardView       自绘 40 键；拼音/英文/符号/数字            │
-│   ├─ PinyinEngine       assets/pinyin_dict.tsv.gz，前缀词典        │
+│   ├─ PinyinEngine       assets/pinyin_dict.tsv.gz，精确拼音词典    │
 │   ├─ 候选条 / AI 候选条 点选插入、换一批                          │
 │   └─ ReplyEngine ──JNI── llama.cpp (libqingyu_llama.so)            │
 │          ▲                    │                                     │
@@ -80,7 +80,7 @@
 ```
 
 - 上下文取最近最多 14 条，总字符预算 1600；示例最多 2 条。
-- `ReplyEngine` 单线程队列 → `LlamaBridge.nativeGenerate`：`n_ctx=2048`，`n_batch=512` 分块喂 prompt，`top_k=40 / top_p=0.9 / temp=0.8 / repeat_penalty=1.12`，温度采样，流式回调。
+- `ReplyEngine` 单线程队列 → `LlamaBridge.nativeGenerate`：`n_ctx=3072`，`n_batch=512` 分块喂 prompt，`top_k=40 / top_p=0.9 / temp=0.8 / repeat_penalty=1.12`，温度采样，流式回调。
 - `nativeGenerate` 做 UTF-8 边界缓冲，JNI 只把完整字符发给 Java；支持取消（原子标志 + `llama_sampler_sample` 间检查）。
 - 输出解析：去掉 `<think>`、`<|im_end|>`、行首编号/引号；取 3 行。解析失败时回退为按 `|` 切分或整段。
 - UI：AI 状态条（流式尾部预览）→ 3 个可点击卡片 + “换一批”。点卡片插入并记录 `accepted=1`。
@@ -149,7 +149,7 @@ create table examples (
 
 1. **无障碍适配**：真机需要确认微信、小红书、抖音私信、飞书、Soul 的节点结构；每个 App 可能需要自己的“消息节点 → 我/对方”规则。当前用“横坐标 > 58% 屏宽”+ 文本节点遍历。
 2. **OCR 兜底**：`AccessibilityService.takeScreenshot()`（API 30+）+ ML Kit 中文文字识别。会显著增加 APK 体积和依赖，等文本节点路线确认不行再上。
-3. **拼音**：前缀词典能满足基本输入；整句 DP / 模糊音 / 简拼后续加。当前词频来自 jieba，长尾短语会混入候选；可以在设置里加“候选数量”，或改用更干净的词频表。
+3. **拼音**：精确拼音词典能满足基本输入；整句 DP / 模糊音 / 简拼后续加。当前词频来自 jieba，长尾短语会混入候选；可以在设置里加“候选数量”，或改用更干净的词频表。
 4. **推理速度**：CPU 4B Q4 的 token/s 还没在 Find X10 实测；如果慢，默认切 1.7B，或尝试 `GGML_CPU_ARM_ARCH` 的 v9 微架构、Q4_0、更小 ctx。
 5. **在线学习**：先保证 JSONL 导出 + LoRA 训练脚本可复现，再考虑把“采纳/改写/忽略”做成偏好数据（DPO）而不是纯 SFT。
 6. **自动发送**：明确不做默认自动发送；未来可加“长按发送键 = 生成并发送”的显式选择。

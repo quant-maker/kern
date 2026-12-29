@@ -23,6 +23,7 @@
    - ① 点“输入法设置”→ 启用“轻语输入法”
    - ② 点“选择输入法”→ 选“轻语”
    - ③ 点“无障碍设置”→ 开启“轻语 · 读取聊天上下文”
+   - 如果 ③ 的开关是灰的 / 点不动：这是 Android 13+ 对侧载 APK 的限制，去 设置 → 应用 → 轻语 → 右上角 ⋮ → “允许受限制的设置”，再回来开启无障碍。
 3. 在「本地模型」下载 **Qwen3-4B-Instruct-2507**（约 2.38GB；网络/内存吃紧选 1.7B），下载完成后点“使用”。
 4. 打开微信聊天 → 点输入框 → 切到轻语键盘。键盘上方会出现 AI 候选；点一条即插入，然后按你自己的发送键发送。
 
@@ -54,7 +55,7 @@ android/                         Android 工程（Java，无 AndroidX/Compose �
   app/src/main/java/com/qingyu/ime/
     ImeService.java              键盘服务、AI 候选、输入法交互
     KeyboardView.java            自绘键盘
-    PinyinEngine.java            拼音前缀词典（assets/pinyin_dict.tsv.gz）
+    PinyinEngine.java            拼音词典引擎（assets/pinyin_dict.tsv.gz）
     ChatReaderService.java       无障碍读取聊天窗口
     ChatStore.java               SQLite：snapshots / examples
     PromptBuilder.java           聊天记录 → ChatML prompt；解析 3 条候选
@@ -83,7 +84,7 @@ docs/ARCHITECTURE.md             设计、数据流、学习闭环
 ## 已知限制 / 下一步
 
 - 无障碍节点读取依赖各聊天 App 的控件结构。微信/飞书/小红书可能在不同版本改布局；如果抓不到，先用剪贴板兜底，后续加无障碍截图 + OCR。
-- 拼音引擎目前是前缀词典（可选词），还没有整句 DP、模糊音、云输入。
+- 拼音引擎目前是精确拼音词典（输入完整拼音后选词），还没有整句 DP、模糊音、云输入。
 - 没有自动发送，发送键行为取决于聊天 App 对 Enter/IME_ACTION 的处理。
 - 首次上真机后需要看 `诊断` 卡片里的“最近抓取”来确认各 App 的无障碍输出。
 - 尚未做 LoRA 训练/合并脚本（路线见 docs/ARCHITECTURE.md）。
