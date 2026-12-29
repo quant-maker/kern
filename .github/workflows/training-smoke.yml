@@ -18,7 +18,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers accelerate peft scikit-learn onnx onnxruntime
+          pip install transformers accelerate peft scikit-learn onnx onnxruntime onnxscript
 
       - name: Prepare SFT data (sample)
         run: |

@@ -6,3 +6,4 @@ bitsandbytes
 scikit-learn
 onnx
 onnxruntime
+onnxscript
