@@ -19,7 +19,11 @@ dist/
 # training outputs / generated data
 training/data/
 training/sample_out/
+training/sft_data/
+training/sample_sft/
 training/reranker-out/
+training/lora-out/
+training/smoke_*/
 training/__pycache__/
 __pycache__/
 

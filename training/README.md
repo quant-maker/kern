@@ -54,18 +54,56 @@ Colab 上训练（Free T4 足够）：
 
 **还没做的手机端衔接**：App 需要加载 ONNX 模型 + 实现 BERT WordPiece 分词，然后对 Qwen3 生成的 3 条候选逐条打分并重排。这是下一步；训练脚本和 ONNX 先就绪。
 
-## 路线 B：QLoRA（下一步，先不对齐完成）
+## 路线 B：QLoRA（已提供数据整理 + 训练脚本）
 
-QLoRA 的技术路线是可行的：
+采用方案 1：**按 `generations` 训练 3 行目标**。`examples` 只有一条真实回复，直接做单条 SFT 会和 App 的“3 行候选”prompt 不一致，所以只用于 RAG / 重排器，不用于这版 SFT。
 
-- Free T4 16GB：Qwen3-1.7B 4-bit QLoRA 比较稳；4B 也可以但 batch/seq 要保守；
-- 产物是几十到几百 MB 的 adapter，或者合并后转 GGUF；
-- 现在 App 的 prompt 是 **一次输出 3 行候选**，而 `examples` 里只有一条真实回复。直接拿 examples 做单条 SFT 会训练和推理 prompt 格式不一致。因此在写训练脚本前要先定：
+准备数据（在本地或 Colab 都可以，纯 CPU）：
 
-  1. **按 `generations` 训练 3 行目标**（正样本放第一行 + 另外两条候选），与当前 App prompt 完全一致；
-  2. 或者把 App 改成“单条回复模式”，一次生成 3 条（更慢，且需要改 JNI/共享 prompt cache）。
+```bash
+python training/prepare_sft_data.py \
+  --input   /path/to/qingyu_generations_*.jsonl \
+  --examples /path/to/qingyu_training_*.jsonl \
+  --out-dir training/sft_data \
+  --val-ratio 0.1 --split time \
+  --no-think
+```
 
-目前倾向方案 1。等这个格式定了再写 QLoRA / DPO 脚本，避免训出一个和 App 对不上的模型。
+- `--examples` 可选；传了就和 App 一样，用字符 bigram 相似度取最相似的 2 条历史回复注入“我过去的回复风格”段。不传则省略该段。
+- `--no-think` 只对 Qwen3-1.7B 用（追加 `/no_think`）；Qwen3-4B-Instruct-2507 不要加。
+- 目标永远是 3 行：用户最终文本第一行 + 另外两条候选；不足 3 条的组会被跳过。
+- 训练 prompt 的聊天记录预算默认 1200 字符（App 推理时是 1600），为了稳妥装进 2048 token 训练上下文；需要更长可以调 `--max-conv-chars` 和 `--max-length`。
+
+Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守）：
+
+```bash
+!git clone https://github.com/quant-maker/qingyu-ime.git
+%cd qingyu-ime
+!pip install -r training/requirements.txt
+
+!python training/train_lora.py \
+  --train /content/drive/MyDrive/qingyu/sft/train.jsonl \
+  --val   /content/drive/MyDrive/qingyu/sft/val.jsonl \
+  --model Qwen/Qwen3-1.7B \
+  --output-dir /content/drive/MyDrive/qingyu/lora-1.7b
+```
+
+- 默认 4-bit NF4 QLoRA：LoRA r=16、alpha=32、lr 2e-4、2 epochs、batch 1 + grad accum 8、max_length 2048、T4 用 fp16；1.7B 较稳，4B 需要更保守或换大显存。
+- 输出是 PEFT adapter。加 `--merge` 会额外用 fp16 重新加载基座并合并到 `output-dir/merged`（1.7B 在 T4 可行；4B 可能 OOM，建议在 A100/本地做合并）。
+- 手机端目前只能导入 GGUF，所以合并后还需要转 GGUF。可以在同一 Colab 里用上游 llama.cpp 的转换器（本仓库为瘦身裁掉了 conversion 脚本）：
+
+```bash
+!git clone https://github.com/ggml-org/llama.cpp
+%cd llama.cpp
+!pip install -r requirements.txt
+!python convert_hf_to_gguf.py /content/drive/MyDrive/qingyu/lora-1.7b/merged \
+  --outtype q4_k_m \
+  --outfile /content/drive/MyDrive/qingyu/qingyu-1.7b-q4.gguf
+```
+
+然后把 GGUF 导回手机：轻语设置 → 本地模型 → 导入 GGUF → 使用。训练脚本和转换命令都还没在本仓库的 CI 里实跑过，第一次跑建议先用 `--max-train-samples 20` 之类的迷你子集验证流程。
+
+> 说明：App 当前推理 prompt 会带“我过去的回复风格”段（如果 DB 里有相似样本）。要用 LoRA 模型得到最一致的推理条件，导出时记得把 `--examples` 也提供给 `prepare_sft_data.py`；否则训练时没有该段，推理时多了该段。
 
 ## 数据格式
 
@@ -88,6 +126,10 @@ QLoRA 的技术路线是可行的：
 - `edited`：点了候选，但发送前改过文本；
 - `ignored`：没选候选（换一批/切输入框）或直接手打发送；`final` 可能是手打文本或 `null`。
 
+## 训练脚本的 CI smoke test
+
+GitHub Actions 里有一个手动 workflow `Training smoke (CPU)`（`.github/workflows/training-smoke.yml`）。它用 tiny Qwen2.5 走通 `prepare_sft_data → train_lora（含 --merge）`，用 tiny BERT 走通 `prepare_reranker_data → train_reranker（含 --export-onnx）`，不占 GPU。改训练脚本后可以在 Actions 页面手动跑一次，防止把数据/训练/导出流程改坏。
+
 ## 本地自测数据转换
 
 ```bash
@@ -98,3 +140,15 @@ python training/prepare_reranker_data.py \
 ```
 
 样本文件里 3 个可用组 + 1 个 ignored 无 final + 1 个 pending，预期输出 11 对（3 正 8 负），train 7 / val 4。`sample_out/` 是生成物，不提交。
+
+SFT 自测：
+
+```bash
+python training/prepare_sft_data.py \
+  --input training/sample_generations.jsonl \
+  --examples training/sample_examples.jsonl \
+  --out-dir training/sample_sft \
+  --val-ratio 0.34 --no-think
+```
+
+预期 3 个组（train 2 / val 1），目标都是 3 行；第 1 组会命中相似的风格示例（`今晚有空吗？`），带 `【我过去的回复风格】` 段和 `/no_think`。`sample_sft/` 是生成物，不提交。

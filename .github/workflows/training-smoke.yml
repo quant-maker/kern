@@ -1,0 +1,74 @@
+name: Training smoke (CPU)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install training dependencies (CPU)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers accelerate peft scikit-learn onnx onnxruntime
+
+      - name: Prepare SFT data (sample)
+        run: |
+          python training/prepare_sft_data.py \
+            --input training/sample_generations.jsonl \
+            --examples training/sample_examples.jsonl \
+            --out-dir training/smoke_sft --val-ratio 0.34 --no-think
+          python - <<'PY'
+          import json
+          rows = [json.loads(l) for l in open('training/smoke_sft/train.jsonl', encoding='utf-8') if l.strip()]
+          assert rows, 'no sft rows'
+          assert all(len(r['target'].splitlines()) == 3 for r in rows), 'target is not 3 lines'
+          assert all(r['prompt'].endswith('<|im_start|>assistant\n') for r in rows)
+          assert all('/no_think' in r['prompt'] for r in rows)
+          assert any('【我过去的回复风格】' in r['prompt'] for r in rows), 'RAG style section missing'
+          print('SFT shape OK:', len(rows), 'rows')
+          PY
+
+      - name: Smoke LoRA pipeline with tiny Qwen2.5 (CPU)
+        run: |
+          python training/train_lora.py \
+            --train training/smoke_sft/train.jsonl \
+            --val training/smoke_sft/val.jsonl \
+            --output-dir training/smoke_lora \
+            --model yujiepan/qwen2.5-tiny-random \
+            --epochs 1 --batch-size 1 --grad-accum 1 --max-length 512 \
+            --max-train-samples 2 --merge
+          test -f training/smoke_lora/merged/config.json
+
+      - name: Prepare reranker data (sample)
+        run: |
+          python training/prepare_reranker_data.py \
+            --input training/sample_generations.jsonl \
+            --out-dir training/smoke_rr --val-ratio 0.34
+          python - <<'PY'
+          import json
+          tr = [json.loads(l) for l in open('training/smoke_rr/train.jsonl', encoding='utf-8') if l.strip()]
+          va = [json.loads(l) for l in open('training/smoke_rr/val.jsonl', encoding='utf-8') if l.strip()]
+          assert tr and va
+          assert not ({r['group'] for r in tr} & {r['group'] for r in va}), 'group leakage'
+          print('reranker split OK:', len(tr), 'train /', len(va), 'val')
+          PY
+
+      - name: Smoke reranker with tiny BERT (CPU)
+        run: |
+          python training/train_reranker.py \
+            --train training/smoke_rr/train.jsonl \
+            --val training/smoke_rr/val.jsonl \
+            --output-dir training/smoke_rr_out \
+            --model hf-internal-testing/tiny-random-BertModel \
+            --epochs 1 --batch-size 2 --max-length 256 \
+            --max-train-samples 4 --export-onnx
+          test -f training/smoke_rr_out/reranker.onnx

@@ -1,0 +1,4 @@
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"明天几点出发？"},{"mine":true,"text":"早点吧"}],"reply":"那就八点，楼下见","accepted":true,"ts":1766999990000}
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"这个多少钱"}],"reply":"不贵，两百多","accepted":true,"ts":1766999991000}
+{"app":"com.xingin.xhs","context":[{"mine":false,"text":"你这件衣服好看"}],"reply":"谢谢，淘宝买的","accepted":true,"ts":1766999992000}
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"今晚有空吗？"}],"reply":"有空啊","accepted":true,"ts":1766999993000}

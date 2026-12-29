@@ -13,7 +13,7 @@
 - 打开键盘自动生成（可在设置里关）
 - 没读到聊天记录时，可以把聊天记录复制到剪贴板再点「✨ AI 回复」
 - 本地学习数据采集：发送/采纳样本（上下文 → 我的回复）+ 候选组（3 条候选的选中/改写/忽略），分别导出 JSONL，供电脑上做 LoRA 微调或重排器训练
-- 训练闭环脚手架：`training/` 提供候选组→pairwise 数据、30M 重排器 Colab 训练脚本（QLoRA 待格式对齐）
+- 训练闭环脚手架：`training/` 提供候选组→pairwise 数据、30M 重排器训练脚本、`generations`→3 行 SFT 数据 + QLoRA 脚本
 - 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
 - 密码框/隐私输入框自动禁用 AI 生成和记录
 
@@ -86,7 +86,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 - `qingyu_training_*.jsonl`：`context + reply` 的 SFT 样本，用于 LoRA；
 - `qingyu_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome` 的候选组，用于 30M 重排器（chosen/rejected）或 DPO。
 
-训练脚本、Colab 用法和数据格式见 [training/README.md](training/README.md)。目前先提供了 30M 重排器的数据准备与训练脚本；QLoRA 的训练格式（单条 vs 3 行）确定后再补，避免训练的 prompt 和 App 不一致。
+训练脚本、Colab 用法和数据格式见 [training/README.md](training/README.md)。30M 重排器和 QLoRA 两条路线的数据准备/训练脚本都已提供；QLoRA 采用 `generations` 的 3 行目标，与 App 的 prompt 对齐。脚本还没有在 CI 里实跑过，建议先在 Colab 用小子集验证。
 
 真正的权重更新走离线闭环：导出 JSONL → 电脑上用 llama.cpp / PEFT 对 Qwen3 做 LoRA → 合并/转换 GGUF → 手机导入切换。后续会补上训练脚本和适配器加载（llama.cpp 的 LoRA 支持）。在手机上直接训练 4B 模型并不现实，所以“在线”指持续采集与检索记忆，不是在线反向传播。
 
@@ -96,7 +96,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 - 拼音引擎目前是精确拼音词典（输入完整拼音后选词），还没有整句 DP、模糊音、云输入。
 - 没有自动发送，发送键行为取决于聊天 App 对 Enter/IME_ACTION 的处理。
 - 首次上真机后需要看 `诊断` 卡片里的“最近抓取”来确认各 App 的无障碍输出。
-- 30M 重排器训练脚本已备（`training/`）；QLoRA / DPO 训练脚本尚未写，需先固定训练与推理的 prompt 格式。
+- 30M 重排器 / QLoRA 训练脚本已备（`training/`）；DPO 脚本尚未写；这些训练脚本需要先在 Colab 实跑验证。
 
 ## 致谢 / 许可
 
