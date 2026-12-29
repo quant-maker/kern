@@ -101,7 +101,7 @@ Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守�
   --outfile /content/drive/MyDrive/qingyu/qingyu-1.7b-q4.gguf
 ```
 
-然后把 GGUF 导回手机：轻语设置 → 本地模型 → 导入 GGUF → 使用。训练脚本和转换命令都还没在本仓库的 CI 里实跑过，第一次跑建议先用 `--max-train-samples 20` 之类的迷你子集验证流程。
+然后把 GGUF 导回手机：轻语设置 → 本地模型 → 导入 GGUF → 使用。训练/合并/ONNX 导出流程已通过仓库里的 CPU smoke test（`Training smoke (CPU)`，tiny Qwen2.5 / tiny BERT）；真实 Qwen3-1.7B QLoRA、30M 重排器与 GGUF 转换仍需在 Colab 用小子集实跑验证。
 
 > 说明：App 当前推理 prompt 会带“我过去的回复风格”段（如果 DB 里有相似样本）。要用 LoRA 模型得到最一致的推理条件，导出时记得把 `--examples` 也提供给 `prepare_sft_data.py`；否则训练时没有该段，推理时多了该段。
 
@@ -128,7 +128,7 @@ Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守�
 
 ## 训练脚本的 CI smoke test
 
-GitHub Actions 里有一个手动 workflow `Training smoke (CPU)`（`.github/workflows/training-smoke.yml`）。它用 tiny Qwen2.5 走通 `prepare_sft_data → train_lora（含 --merge）`，用 tiny BERT 走通 `prepare_reranker_data → train_reranker（含 --export-onnx）`，不占 GPU。改训练脚本后可以在 Actions 页面手动跑一次，防止把数据/训练/导出流程改坏。
+GitHub Actions 里有一个手动 workflow `Training smoke (CPU)`（`.github/workflows/training-smoke.yml`）。它用 tiny Qwen2.5 走通 `prepare_sft_data → train_lora（含 --merge）`，用 tiny BERT 走通 `prepare_reranker_data → train_reranker（含 --export-onnx）`，不占 GPU。改训练脚本后可以在 Actions 页面手动跑一次，防止把数据/训练/导出流程改坏。当前该 workflow 已跑通。
 
 ## 本地自测数据转换
 

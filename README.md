@@ -86,7 +86,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 - `qingyu_training_*.jsonl`：`context + reply` 的 SFT 样本，用于 LoRA；
 - `qingyu_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome` 的候选组，用于 30M 重排器（chosen/rejected）或 DPO。
 
-训练脚本、Colab 用法和数据格式见 [training/README.md](training/README.md)。30M 重排器和 QLoRA 两条路线的数据准备/训练脚本都已提供；QLoRA 采用 `generations` 的 3 行目标，与 App 的 prompt 对齐。脚本还没有在 CI 里实跑过，建议先在 Colab 用小子集验证。
+训练脚本、Colab 用法和数据格式见 [training/README.md](training/README.md)。30M 重排器和 QLoRA 两条路线的数据准备/训练脚本都已提供；QLoRA 采用 `generations` 的 3 行目标，与 App 的 prompt 对齐。数据→训练→合并→ONNX 的 CPU smoke test 已跑通（tiny 模型）；真实 Qwen3/30M 训练和 GGUF 转换仍需在 Colab 用小子集验证。
 
 真正的权重更新走离线闭环：导出 JSONL → 电脑上用 llama.cpp / PEFT 对 Qwen3 做 LoRA → 合并/转换 GGUF → 手机导入切换。后续会补上训练脚本和适配器加载（llama.cpp 的 LoRA 支持）。在手机上直接训练 4B 模型并不现实，所以“在线”指持续采集与检索记忆，不是在线反向传播。
 
