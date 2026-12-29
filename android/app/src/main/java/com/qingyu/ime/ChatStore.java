@@ -16,8 +16,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Local store: accessibility snapshots (context) and (context -> my reply)
- * samples used for style retrieval and offline LoRA training.
+ * Local store: accessibility snapshots (context), (context -> my reply) samples,
+ * and candidate groups (prompt context + all generated candidates + which one
+ * was chosen) used for retrieval, offline LoRA and a future preference/rank model.
  */
 public final class ChatStore {
     private static final String TAG = "QingyuStore";
@@ -59,26 +60,39 @@ public final class ChatStore {
                     + ",\"accepted\":" + accepted
                     + ",\"ts\":" + ts + "}";
         }
+    }
 
-        private static String jsonString(String s) {
-            if (s == null) return "null";
-            StringBuilder sb = new StringBuilder(s.length() + 16);
-            sb.append('"');
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i);
-                switch (c) {
-                    case '"': sb.append("\\\""); break;
-                    case '\\': sb.append("\\\\"); break;
-                    case '\n': sb.append("\\n"); break;
-                    case '\r': sb.append("\\r"); break;
-                    case '\t': sb.append("\\t"); break;
-                    default:
-                        if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
-                        else sb.append(c);
-                }
-            }
-            sb.append('"');
-            return sb.toString();
+    /** One generation group: context + every candidate + what the user did. */
+    public static final class Generation {
+        public final long id;
+        public final String app;
+        public final String contextJson;
+        public final String candidatesJson;
+        public final int selectedIndex;
+        public final String finalText;
+        public final String outcome;
+        public final long ts;
+
+        Generation(long id, String app, String contextJson, String candidatesJson,
+                   int selectedIndex, String finalText, String outcome, long ts) {
+            this.id = id;
+            this.app = app;
+            this.contextJson = contextJson;
+            this.candidatesJson = candidatesJson;
+            this.selectedIndex = selectedIndex;
+            this.finalText = finalText;
+            this.outcome = outcome;
+            this.ts = ts;
+        }
+
+        public String toJsonLine() {
+            return "{\"app\":" + jsonString(app)
+                    + ",\"context\":" + (contextJson == null || contextJson.isEmpty() ? "[]" : contextJson)
+                    + ",\"candidates\":" + (candidatesJson == null || candidatesJson.isEmpty() ? "[]" : candidatesJson)
+                    + ",\"selected\":" + selectedIndex
+                    + ",\"final\":" + jsonString(finalText)
+                    + ",\"outcome\":" + jsonString(outcome)
+                    + ",\"ts\":" + ts + "}";
         }
     }
 
@@ -212,9 +226,68 @@ public final class ChatStore {
         return out;
     }
 
+    public synchronized long recordGenerationStart(String app, String contextJson, List<String> candidates) {
+        try {
+            JSONArray arr = new JSONArray();
+            if (candidates != null) {
+                for (String c : candidates) arr.put(c == null ? "" : c);
+            }
+            ContentValues cv = new ContentValues();
+            cv.put("app", app == null ? "" : app);
+            cv.put("context_json", contextJson == null ? "[]" : contextJson);
+            cv.put("candidates_json", arr.toString());
+            cv.put("selected_index", -1);
+            cv.put("outcome", "pending");
+            cv.put("ts", System.currentTimeMillis());
+            return db().insert("generations", null, cv);
+        } catch (Throwable e) {
+            Log.e(TAG, "recordGenerationStart failed", e);
+            return -1;
+        }
+    }
+
+    public synchronized void updateGeneration(long id, int selectedIndex, String finalText, String outcome) {
+        if (id < 0) return;
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put("selected_index", selectedIndex);
+            if (finalText == null) cv.putNull("final_text");
+            else cv.put("final_text", finalText);
+            cv.put("outcome", outcome == null ? "ignored" : outcome);
+            db().update("generations", cv, "id=?", new String[]{String.valueOf(id)});
+        } catch (Throwable e) {
+            Log.e(TAG, "updateGeneration failed", e);
+        }
+    }
+
+    public synchronized int countGenerations() {
+        try (Cursor c = db().rawQuery("select count(*) from generations", null)) {
+            if (c.moveToFirst()) return c.getInt(0);
+        } catch (Throwable e) {
+            Log.e(TAG, "countGenerations failed", e);
+        }
+        return 0;
+    }
+
+    public synchronized List<Generation> allGenerations() {
+        ArrayList<Generation> out = new ArrayList<>();
+        try (Cursor c = db().query("generations",
+                new String[]{"id", "app", "context_json", "candidates_json", "selected_index", "final_text", "outcome", "ts"},
+                null, null, null, null, "id ASC")) {
+            while (c.moveToNext()) {
+                out.add(new Generation(c.getLong(0), c.getString(1), c.getString(2), c.getString(3),
+                        c.getInt(4), c.getString(5), c.getString(6), c.getLong(7)));
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "allGenerations failed", e);
+        }
+        return out;
+    }
+
     public synchronized void clearAll() {
         db().delete("snapshots", null, null);
         db().delete("examples", null, null);
+        db().delete("generations", null, null);
     }
 
     public static String snapshotJson(List<Msg> msgs) {
@@ -229,6 +302,27 @@ public final class ChatStore {
         } catch (Throwable ignored) {
         }
         return arr.toString();
+    }
+
+    private static String jsonString(String s) {
+        if (s == null) return "null";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        sb.append('"');
+        return sb.toString();
     }
 
     private static String flatten(String contextJson) {
@@ -264,7 +358,7 @@ public final class ChatStore {
 
     private static final class Helper extends SQLiteOpenHelper {
         Helper(Context c) {
-            super(c, "qingyu.db", null, 1);
+            super(c, "qingyu.db", null, 2);
         }
 
         @Override
@@ -273,10 +367,18 @@ public final class ChatStore {
                     "app text not null, ord integer not null, mine integer not null, text text not null, ts integer not null, primary key(app, ord))");
             d.execSQL("create table if not exists examples (" +
                     "id integer primary key autoincrement, app text, context_json text, reply text, accepted integer, ts integer)");
+            createGenerations(d);
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase d, int oldVersion, int newVersion) {
+            if (oldVersion < 2) createGenerations(d);
+        }
+
+        private void createGenerations(SQLiteDatabase d) {
+            d.execSQL("create table if not exists generations (" +
+                    "id integer primary key autoincrement, app text, context_json text, candidates_json text, " +
+                    "selected_index integer, final_text text, outcome text, ts integer)");
         }
     }
 }

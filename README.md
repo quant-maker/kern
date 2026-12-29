@@ -4,7 +4,7 @@
 
 > APK 由 GitHub Actions 构建。在仓库的 **Releases** 页面下载最新的 `build-*` 里的 `app-debug.apk` 即可。
 
-## 现在能做什么（0.1.0）
+## 现在能做什么（0.1.1）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -12,7 +12,7 @@
 - 一次生成 3 条候选，点一下插入输入框，**不会自动发送**
 - 打开键盘自动生成（可在设置里关）
 - 没读到聊天记录时，可以把聊天记录复制到剪贴板再点「✨ AI 回复」
-- 本地学习样本采集（上下文 → 我的回复），一键导出 JSONL，供电脑上做 LoRA 微调
+- 本地学习数据采集：发送/采纳样本（上下文 → 我的回复）+ 候选组（3 条候选的选中/改写/忽略），分别导出 JSONL，供电脑上做 LoRA 微调或重排器训练
 - 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
 - 密码框/隐私输入框自动禁用 AI 生成和记录
 
@@ -57,7 +57,7 @@ android/                         Android 工程（Java，无 AndroidX/Compose �
     KeyboardView.java            自绘键盘
     PinyinEngine.java            拼音词典引擎（assets/pinyin_dict.bin，gzip）
     ChatReaderService.java       无障碍读取聊天窗口
-    ChatStore.java               SQLite：snapshots / examples
+    ChatStore.java               SQLite：snapshots / examples / generations
     PromptBuilder.java           聊天记录 → ChatML prompt；解析 3 条候选
     ReplyEngine.java             llama 单线程队列、加载/取消/流式
     LlamaBridge.java             JNI 声明
@@ -77,9 +77,14 @@ docs/ARCHITECTURE.md             设计、数据流、学习闭环
 
 ## 持续学习路线
 
-当前版本在手机上只做**采集 + 检索记忆**：每次发送或采纳候选时，把（上下文 JSON → 我的回复）写入本机 SQLite；生成时用字符 bigram 相似度检索最近/最相似的 80 条样本，把最相似的 2 条注入 prompt，模仿你的语气。
+当前版本在手机上做**采集 + 检索记忆**：每次发送或采纳候选时记录（上下文 JSON → 我的回复）样本；每次生成 3 条候选时再记录一组候选（`selected` / `edited` / `ignored`），供后续训练重排器或做 DPO。生成时用字符 bigram 相似度检索相似样本注入 prompt，模仿你的语气。
 
-真正的权重更新走离线闭环：设置里导出 JSONL → 电脑上用 llama.cpp / PEFT 对 Qwen3 做 LoRA → 合并/转换 GGUF → 手机导入切换。后续会补上训练脚本和适配器加载（llama.cpp 的 LoRA 支持）。在手机上直接训练 4B 模型并不现实，所以“在线”指持续采集与检索记忆，不是在线反向传播。
+设置页有两个导出：
+
+- `qingyu_training_*.jsonl`：`context + reply` 的 SFT 样本，用于 LoRA；
+- `qingyu_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome` 的候选组，用于 30M 重排器（chosen/rejected）或 DPO。
+
+真正的权重更新走离线闭环：导出 JSONL → 电脑上用 llama.cpp / PEFT 对 Qwen3 做 LoRA → 合并/转换 GGUF → 手机导入切换。后续会补上训练脚本和适配器加载（llama.cpp 的 LoRA 支持）。在手机上直接训练 4B 模型并不现实，所以“在线”指持续采集与检索记忆，不是在线反向传播。
 
 ## 已知限制 / 下一步
 

@@ -51,6 +51,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private boolean keyboardVisible = false;
     private boolean autoTried = false;
     private int genSeq = 0;
+    private long pendingGenId = -1;
+    private int pendingSelectedIndex = -1;
+    private String pendingSelectedText = null;
     private String activeApp = "";
     private EditorInfo currentEditor;
 
@@ -124,6 +127,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         App.setActiveImePackage(activeApp);
 
         cancelGeneration();
+        finalizePendingGeneration();
         composing.setLength(0);
         candidates.clear();
         shift = false;
@@ -152,6 +156,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         keyboardVisible = false;
         main.removeCallbacks(autoRunnable);
         if (generating) cancelGeneration();
+        finalizePendingGeneration();
         super.onFinishInputView(finishingInput);
     }
 
@@ -164,6 +169,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     @Override
     public void onDestroy() {
         INSTANCE = null;
+        finalizePendingGeneration();
         if (io != null) io.shutdownNow();
         super.onDestroy();
     }
@@ -405,7 +411,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (composing.length() > 0) commitFirstIfComposing();
         ic = getCurrentInputConnection();
         if (ic == null) return;
-        if (!isSensitive(currentEditor)) recordTypedText(ic);
+        String sentText = null;
+        if (!isSensitive(currentEditor)) sentText = recordTypedText(ic);
+        finalizeGenerationOnSend(sentText);
         int action = currentEditor != null ? (currentEditor.imeOptions & EditorInfo.IME_MASK_ACTION)
                 : EditorInfo.IME_ACTION_UNSPECIFIED;
         if (action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NONE) {
@@ -438,15 +446,17 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
     }
 
-    private void recordTypedText(InputConnection ic) {
+    private String recordTypedText(InputConnection ic) {
         try {
             CharSequence cs = ic.getTextBeforeCursor(800, 0);
-            if (cs == null) return;
+            if (cs == null) return null;
             String text = cs.toString().trim();
-            if (text.isEmpty() || text.length() > 600) return;
+            if (text.isEmpty() || text.length() > 600) return null;
             recordExample(text);
+            return text;
         } catch (Throwable e) {
             Log.w(TAG, "recordTypedText", e);
+            return null;
         }
     }
 
@@ -462,6 +472,42 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 store.recordExample(app, ctx, text, true);
             }
         });
+    }
+
+    /** Close a candidate group that was not sent; unselected groups become negatives. */
+    private void finalizePendingGeneration() {
+        long id = pendingGenId;
+        if (id < 0) return;
+        int selected = pendingSelectedIndex;
+        pendingGenId = -1;
+        pendingSelectedIndex = -1;
+        pendingSelectedText = null;
+        if (selected < 0) {
+            store.updateGeneration(id, -1, null, "ignored");
+        }
+        // a selected candidate was already persisted as "selected" when inserted
+    }
+
+    /** On send, distinguish "accepted as-is" from "edited after inserting". */
+    private void finalizeGenerationOnSend(String finalText) {
+        long id = pendingGenId;
+        if (id < 0) return;
+        int selected = pendingSelectedIndex;
+        String selectedText = pendingSelectedText;
+        pendingGenId = -1;
+        pendingSelectedIndex = -1;
+        pendingSelectedText = null;
+        if (selected >= 0) {
+            if (finalText != null && selectedText != null
+                    && !finalText.trim().equals(selectedText.trim())) {
+                store.updateGeneration(id, selected, finalText, "edited");
+            } else {
+                store.updateGeneration(id, selected,
+                        finalText != null ? finalText : selectedText, "selected");
+            }
+        } else {
+            store.updateGeneration(id, -1, finalText, "ignored");
+        }
     }
 
     private void onAiClicked() {
@@ -486,6 +532,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (userTriggered) showAiStatus("密码或隐私输入框不使用 AI 回复");
             return;
         }
+        // any previous candidate group is now closed: selected stays selected,
+        // unselected becomes an "ignored" negative example
+        finalizePendingGeneration();
         String id = ModelManager.defaultModelId(this);
         String path = ModelManager.resolvePath(this, id);
         if (path == null) {
@@ -507,7 +556,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             return;
         }
         if (fromClipboard) toast("已用剪贴板内容作为上下文");
-        List<ChatStore.Example> examples = store.similarExamples(activeApp, ChatStore.snapshotJson(msgs), 3, 80);
+        final String contextJson = ChatStore.snapshotJson(msgs);
+        List<ChatStore.Example> examples = store.similarExamples(activeApp, contextJson, 3, 80);
         boolean thinking = ModelManager.isThinking(id);
         final String prompt = PromptBuilder.build(msgs, examples, thinking);
         if (prompt == null) {
@@ -578,7 +628,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                                     showAiStatus("模型没给出可用候选，再点一次试试");
                                     return;
                                 }
-                                showAiCards(cands);
+                                showAiCards(cands, contextJson);
                             }
                         });
                     }
@@ -654,11 +704,19 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         }
     }
 
-    private void showAiCards(List<String> cards) {
+    private void showAiCards(List<String> cards, String contextJson) {
         if (aiBar == null) return;
+        pendingGenId = -1;
+        pendingSelectedIndex = -1;
+        pendingSelectedText = null;
+        if (App.isTargetApp(activeApp)) {
+            pendingGenId = store.recordGenerationStart(activeApp, contextJson, cards);
+        }
         aiStatusView = null;
         aiBar.removeAllViews();
-        for (final String s : cards) {
+        for (int i = 0; i < cards.size(); i++) {
+            final int index = i;
+            final String s = cards.get(i);
             TextView tv = new TextView(this);
             tv.setText(s);
             tv.setTextSize(15);
@@ -675,7 +733,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    insertAi(s);
+                    insertAi(s, index);
                 }
             });
             aiBar.addView(tv);
@@ -696,7 +754,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (aiScroll != null) aiScroll.setVisibility(View.VISIBLE);
     }
 
-    private void insertAi(String text) {
+    private void insertAi(String text, int index) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (composing.length() > 0) {
@@ -706,6 +764,11 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             renderCandidates();
         }
         ic.commitText(text, 1);
+        if (pendingGenId >= 0) {
+            store.updateGeneration(pendingGenId, index, text, "selected");
+            pendingSelectedIndex = index;
+            pendingSelectedText = text;
+        }
         recordExample(text);
         clearAiBar();
     }

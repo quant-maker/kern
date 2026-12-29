@@ -48,6 +48,7 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends Activity {
     private static final int REQ_EXPORT = 41;
     private static final int REQ_IMPORT = 42;
+    private static final int REQ_EXPORT_GEN = 43;
     private static final int TEXT = 0xFF1D2230;
     private static final int MUTED = 0xFF6B7280;
     private static final int ACCENT = 0xFF5B5BD6;
@@ -111,7 +112,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("轻语", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.1.0 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 LLM 输入法 · 0.1.1 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -206,27 +207,37 @@ public class SettingsActivity extends Activity {
         tvLearnCount.setPadding(0, dp(6), 0, dp(4));
         card.addView(tvLearnCount);
 
-        TextView note = tv("每次发送的消息、以及你点选的 AI 候选，都会记录为「上下文 → 我的回复」样本，全部保存在本机 SQLite。\n" +
-                "导出 JSONL 后可以在电脑上做 LoRA 微调，再把新 GGUF/适配器导回手机。在线只做本地检索记忆，不联网训练。", 12, MUTED, false);
+        TextView note = tv("每次发送的消息、你点选的 AI 候选都会记为「上下文 → 我的回复」样本；每次生成的 3 条候选会作为一组记录（选中/改写/忽略），用于训练重排器或做 DPO。全部保存在本机 SQLite。\n" +
+                "导出 JSONL 后可以在电脑上做 LoRA / 重排器训练，再把新 GGUF/适配器导回手机。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(8));
         card.addView(note);
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.END);
-        addChip(row, "导出 JSONL", new Runnable() {
+        addChip(row, "导出样本", new Runnable() {
             @Override
             public void run() {
                 exportTrainingData();
             }
         });
-        addChip(row, "清空数据", new Runnable() {
+        addChip(row, "导出候选组", new Runnable() {
+            @Override
+            public void run() {
+                exportGenerations();
+            }
+        });
+        card.addView(row);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setGravity(Gravity.END);
+        addChip(row2, "清空数据", new Runnable() {
             @Override
             public void run() {
                 confirmClear();
             }
         });
-        card.addView(row);
+        card.addView(row2);
     }
 
     private void buildDiagnostics() {
@@ -352,7 +363,7 @@ public class SettingsActivity extends Activity {
         }
 
         renderModels();
-        tvLearnCount.setText("已记录 " + storeCount() + " 条（上下文 → 我的回复）样本");
+        tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
         autoCheck.setChecked(App.autoSuggest(this));
         tvDiag.setText(buildDiag());
 
@@ -363,6 +374,14 @@ public class SettingsActivity extends Activity {
     private int storeCount() {
         try {
             return new ChatStore(this).countExamples();
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private int storeGenerationCount() {
+        try {
+            return new ChatStore(this).countGenerations();
         } catch (Throwable e) {
             return 0;
         }
@@ -555,6 +574,19 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    private void exportGenerations() {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            String name = "qingyu_generations_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            startActivityForResult(i, REQ_EXPORT_GEN);
+        } catch (Throwable e) {
+            toast("无法创建导出文件");
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -562,6 +594,8 @@ public class SettingsActivity extends Activity {
         final Uri uri = data.getData();
         if (requestCode == REQ_EXPORT) {
             doExport(uri);
+        } else if (requestCode == REQ_EXPORT_GEN) {
+            doExportGenerations(uri);
         } else if (requestCode == REQ_IMPORT) {
             doImport(uri);
         }
@@ -599,6 +633,44 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void run() {
                         toast("已导出 " + count + " 条样本");
+                    }
+                });
+            }
+        });
+    }
+
+    private void doExportGenerations(final Uri uri) {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                int n = 0;
+                try {
+                    List<ChatStore.Generation> all = new ChatStore(SettingsActivity.this).allGenerations();
+                    OutputStream os = getContentResolver().openOutputStream(uri, "w");
+                    if (os == null) throw new IllegalStateException("无法写入");
+                    BufferedWriter w = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
+                    for (ChatStore.Generation g : all) {
+                        w.write(g.toJsonLine());
+                        w.newLine();
+                        n++;
+                    }
+                    w.flush();
+                    w.close();
+                } catch (Throwable e) {
+                    final String msg = "导出失败：" + e.getMessage();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(msg);
+                        }
+                    });
+                    return;
+                }
+                final int count = n;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast("已导出 " + count + " 组候选");
                     }
                 });
             }
@@ -670,6 +742,8 @@ public class SettingsActivity extends Activity {
         sb.append('\n');
         sb.append("模型目录: ").append(App.modelsDir(this).getAbsolutePath()).append('\n');
         sb.append("无障碍: ").append(ChatReaderService.isEnabled(this) ? "开" : "关").append('\n');
+        sb.append("学习数据: ").append(storeCount()).append(" 条样本 / ")
+                .append(storeGenerationCount()).append(" 组候选\n");
         long ts = App.prefs(this).getLong("debug_capture_ts", 0);
         sb.append("最近抓取: ").append(ts == 0 ? "无" : new SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(new Date(ts))).append('\n');
         String cap = App.prefs(this).getString("debug_capture", "");

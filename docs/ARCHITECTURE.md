@@ -31,7 +31,8 @@
 │          ▼                                                          │
 │  ChatStore (SQLite)                                                │
 │   ├─ snapshots(app, ord, mine, text, ts)   最近一次会话快照         │
-│   └─ examples(app, context_json, reply, accepted, ts) 学习样本      │
+│   ├─ examples(app, context_json, reply, accepted, ts) 学习样本      │
+│   └─ generations(context, candidates[3], selected, final, outcome) │
 │                                                                    │
 │  ModelManager → DownloadManager (ModelScope) / 导入 GGUF           │
 │  SettingsActivity → 三步检查、模型、导出、诊断                      │
@@ -100,18 +101,26 @@
 
 手机端（现在）：
 
-- 每次“发送”时用 `getTextBeforeCursor` 捕获最终文本；
-- 每次点选 AI 候选时记录最终插入文本；
-- 存 `examples(context_json, reply, accepted, ts)`；
-- 设置页可导出 JSONL：`{"app":...,"context":[{"mine":false,"text":...}],"reply":...,"accepted":true,"ts":...}`。
+- 每次“发送”时用 `getTextBeforeCursor` 捕获最终文本，存 `examples(context_json, reply, accepted, ts)`；
+- 每次点选 AI 候选时也记一条 `examples`；
+- 每次生成成功时存一组 `generations(context_json, candidates_json, selected_index, final_text, outcome, ts)`：
+  - 候选组刚生成时 `outcome=pending`；
+  - 点选第 i 条后 `selected_index=i`、`outcome=selected`、`final_text=候选文本`；
+  - 发送时若编辑框文本和选中候选不同，更新为 `outcome=edited`、`final_text=最终发送文本`；
+  - 没选就换一批、切输入框或改发别的内容，记为 `outcome=ignored`；
+  - 密码框/隐私框不会记录。
+- 设置页可分别导出：
+  - `qingyu_training_*.jsonl`：`{"app":...,"context":[{"mine":false,"text":...}],"reply":...,"accepted":true,"ts":...}`，用于 SFT/LoRA；
+  - `qingyu_generations_*.jsonl`：`{"app":...,"context":[...],"candidates":["...","...","..."],"selected":0,"final":"...","outcome":"selected","ts":...}`，用于重排器/DPO（chosen = final 或 selected，rejected = 其他候选）。
 
 电脑端（规划）：
 
-- `scripts/train_lora.py`：读 JSONL → ChatML 样本；用 Qwen3 的 PEFT/LoRA 在单卡或 CPU 小规模微调；
+- `scripts/train_lora.py`：读 `examples` JSONL → ChatML 样本；用 Qwen3 的 PEFT/LoRA 在单卡或 CPU 小规模微调；
+- `scripts/train_reranker.py`：读 `generations` JSONL → (context, reply) 打分的 30M~100M 小模型；正样本 = selected/final，负样本 = 其余候选（ignored 组可用于纯负样本）；
 - 转/合并为 GGUF（llama.cpp 工具或 PEFT 合并后转换）；
 - 手机导入：模型管理支持导入 GGUF；后续再加上 llama.cpp LoRA adapter 加载（`llama_adapter_lora_init`），这样只需推送几十 MB 的 adapter。
 
-为什么要混合：4B 模型在手机上做反向传播/优化器状态完全不可行；但“哪条回复被采纳/被改写”是极强的偏好信号，可以在采样侧（检索示例、温度、提示词）即时使用，也可以攒够数据后做离线 LoRA。
+为什么要混合：4B 模型在手机上做反向传播/优化器状态完全不可行；但“哪条回复被采纳/被改写/被忽略”是极强的偏好信号，可以在采样侧（检索示例、温度、提示词）即时使用，也可以攒够数据后做离线 LoRA 或训练重排器。当前 App 只覆盖通过轻语键盘发送的消息；使用语音/系统键盘发出的消息只能通过无障碍快照间接看到，后续可以补从快照里抽取“我”的消息来扩大语料。
 
 ### 6. 模型
 
@@ -143,6 +152,11 @@ create table examples (
   id integer primary key autoincrement, app text,
   context_json text, reply text, accepted integer, ts integer
 );
+create table generations (
+  id integer primary key autoincrement, app text,
+  context_json text, candidates_json text,
+  selected_index integer, final_text text, outcome text, ts integer
+);
 ```
 
 ## 待办 / 设计决定
@@ -151,5 +165,5 @@ create table examples (
 2. **OCR 兜底**：`AccessibilityService.takeScreenshot()`（API 30+）+ ML Kit 中文文字识别。会显著增加 APK 体积和依赖，等文本节点路线确认不行再上。
 3. **拼音**：精确拼音词典能满足基本输入；整句 DP / 模糊音 / 简拼后续加。当前词频来自 jieba，长尾短语会混入候选；可以在设置里加“候选数量”，或改用更干净的词频表。
 4. **推理速度**：CPU 4B Q4 的 token/s 还没在 Find X10 实测；如果慢，默认切 1.7B，或尝试 `GGML_CPU_ARM_ARCH` 的 v9 微架构、Q4_0、更小 ctx。
-5. **在线学习**：先保证 JSONL 导出 + LoRA 训练脚本可复现，再考虑把“采纳/改写/忽略”做成偏好数据（DPO）而不是纯 SFT。
+5. **在线学习**：候选组已从 0.1.1 起落库（selected/edited/ignored + 候选文本）。下一步是补离线训练脚本（QLoRA 1.7B/4B + 30M 重排器）和模型/适配器导入。偏好数据优先做“重排器”（数据门槛低、手机端可跑），数据攒够后再做 DPO。
 6. **自动发送**：明确不做默认自动发送；未来可加“长按发送键 = 生成并发送”的显式选择。
