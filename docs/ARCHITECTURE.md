@@ -113,12 +113,12 @@
   - `qingyu_training_*.jsonl`：`{"app":...,"context":[{"mine":false,"text":...}],"reply":...,"accepted":true,"ts":...}`，用于 SFT/LoRA；
   - `qingyu_generations_*.jsonl`：`{"app":...,"context":[...],"candidates":["...","...","..."],"selected":0,"final":"...","outcome":"selected","ts":...}`，用于重排器/DPO（chosen = final 或 selected，rejected = 其他候选）。
 
-电脑端（规划）：
+电脑端（现在/规划）：
 
-- `scripts/train_lora.py`：读 `examples` JSONL → ChatML 样本；用 Qwen3 的 PEFT/LoRA 在单卡或 CPU 小规模微调；
-- `scripts/train_reranker.py`：读 `generations` JSONL → (context, reply) 打分的 30M~100M 小模型；正样本 = selected/final，负样本 = 其余候选（ignored 组可用于纯负样本）；
-- 转/合并为 GGUF（llama.cpp 工具或 PEFT 合并后转换）；
-- 手机导入：模型管理支持导入 GGUF；后续再加上 llama.cpp LoRA adapter 加载（`llama_adapter_lora_init`），这样只需推送几十 MB 的 adapter。
+- **重排器（已提供脚本）**：`training/prepare_reranker_data.py` 把 `generations` 转成 pairwise 数据，保持同一候选组不跨 train/val；`training/train_reranker.py` 训练 15M~30M 中文编码器，默认 `hfl/chinese-lert-small`（约 15M，Apache-2.0），可换成 `uer/chinese_roberta_L-6_H-512`（约 30M，license 未声明）或 `hfl/minirbt-h288`（约 12M）。T4 可训，可导出 ONNX。
+- **手机端重排（规划）**：App 加载 ONNX + 实现 BERT WordPiece 分词，对 Qwen3 的 3 条候选逐条打分后重排。这是重排器路线的下一步。
+- **QLoRA（规划）**：`training/train_lora.py` 从 `generations` 生成“3 行候选”目标，与 App 的 prompt 对齐；`examples` 是单条回复，训练格式需要先定为 3 行还是给 App 加单条模式。输出 adapter 后再合并/转换 GGUF。
+- **手机导入**：模型管理已支持导入 GGUF；后续再加上 llama.cpp LoRA adapter 加载（`llama_adapter_lora_init`），这样只需推送几十 MB 的 adapter。训练脚本与用法见 `training/README.md`。
 
 为什么要混合：4B 模型在手机上做反向传播/优化器状态完全不可行；但“哪条回复被采纳/被改写/被忽略”是极强的偏好信号，可以在采样侧（检索示例、温度、提示词）即时使用，也可以攒够数据后做离线 LoRA 或训练重排器。当前 App 只覆盖通过轻语键盘发送的消息；使用语音/系统键盘发出的消息只能通过无障碍快照间接看到，后续可以补从快照里抽取“我”的消息来扩大语料。
 
@@ -165,5 +165,5 @@ create table generations (
 2. **OCR 兜底**：`AccessibilityService.takeScreenshot()`（API 30+）+ ML Kit 中文文字识别。会显著增加 APK 体积和依赖，等文本节点路线确认不行再上。
 3. **拼音**：精确拼音词典能满足基本输入；整句 DP / 模糊音 / 简拼后续加。当前词频来自 jieba，长尾短语会混入候选；可以在设置里加“候选数量”，或改用更干净的词频表。
 4. **推理速度**：CPU 4B Q4 的 token/s 还没在 Find X10 实测；如果慢，默认切 1.7B，或尝试 `GGML_CPU_ARM_ARCH` 的 v9 微架构、Q4_0、更小 ctx。
-5. **在线学习**：候选组已从 0.1.1 起落库（selected/edited/ignored + 候选文本）。下一步是补离线训练脚本（QLoRA 1.7B/4B + 30M 重排器）和模型/适配器导入。偏好数据优先做“重排器”（数据门槛低、手机端可跑），数据攒够后再做 DPO。
+5. **在线学习**：候选组已从 0.1.1 起落库（selected/edited/ignored + 候选文本）。30M 重排器的数据准备 + Colab 训练脚本已提供（`training/`）；下一步是手机端 ONNX 重排接入，以及确定 3 行 prompt 后再写 QLoRA/DPO 脚本。
 6. **自动发送**：明确不做默认自动发送；未来可加“长按发送键 = 生成并发送”的显式选择。

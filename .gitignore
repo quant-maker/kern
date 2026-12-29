@@ -16,6 +16,13 @@
 .bootstrap/wsl_git_push.sh
 dist/
 
+# training outputs / generated data
+training/data/
+training/sample_out/
+training/reranker-out/
+training/__pycache__/
+__pycache__/
+
 # Android / Gradle
 android/.gradle/
 android/build/

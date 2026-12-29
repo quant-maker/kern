@@ -1,0 +1,5 @@
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"今晚有空吗？"},{"mine":true,"text":"有啊，怎么了"}],"candidates":["可以，几点？","我看看安排","今晚可能不行"],"final":"可以，几点？","outcome":"selected","selected":0,"ts":1767000000000}
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"周末要不要一起去爬山？"}],"candidates":["好啊","我考虑一下","最近有点累"],"final":"我想想，周六可能有事","outcome":"edited","selected":1,"ts":1767000001000}
+{"app":"com.xingin.xhs","context":[{"mine":false,"text":"你这件衣服好看"}],"candidates":["谢谢","链接发你","还好吧"],"final":"淘宝搜同款就行","outcome":"ignored","selected":-1,"ts":1767000002000}
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"在吗"}],"candidates":["在","怎么了","嗯"],"final":null,"outcome":"ignored","selected":-1,"ts":1767000003000}
+{"app":"com.tencent.mm","context":[{"mine":false,"text":"测试"}],"candidates":["a","b","c"],"final":null,"outcome":"pending","selected":-1,"ts":1767000004000}
