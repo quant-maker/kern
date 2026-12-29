@@ -1,0 +1,143 @@
+package com.qingyu.ime;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+
+/** Builds a ChatML prompt for "reply as me" and parses the 3-line answer. */
+public final class PromptBuilder {
+    private PromptBuilder() {}
+
+    private static final String SYSTEM =
+            "你是用户的私人聊天助理，替“我”本人写回复。\n" +
+            "要求：\n" +
+            "- 一次给出 3 条候选回复，每条占一行，不要编号、不要解释、不要引号。\n" +
+            "- 语气自然、口语化、简短，像真人发消息，通常 30 字以内。\n" +
+            "- 紧扣对方最后一条消息，结合上下文；可以回应、追问或表达情绪。\n" +
+            "- 参考“我过去的回复风格”，但不要照抄。\n" +
+            "- 不确定的事实不要编造。";
+
+    public static String build(List<ChatStore.Msg> msgs, List<ChatStore.Example> examples, boolean thinking) {
+        if (msgs == null || msgs.isEmpty()) return null;
+
+        StringBuilder conv = new StringBuilder();
+        int added = 0;
+        for (int i = msgs.size() - 1; i >= 0 && added < 14; i--) {
+            ChatStore.Msg m = msgs.get(i);
+            if (m.text == null || m.text.trim().isEmpty()) continue;
+            String line = (m.mine ? "我" : "对方") + "：" + clip(m.text.trim(), 180) + "\n";
+            if (conv.length() + line.length() > 1600) break;
+            conv.insert(0, line);
+            added++;
+        }
+        if (conv.length() == 0) return null;
+
+        StringBuilder ex = new StringBuilder();
+        int used = 0;
+        if (examples != null) {
+            for (ChatStore.Example e : examples) {
+                if (used >= 2) break;
+                String ctx = lastMessages(e.contextJson);
+                if (ctx.isEmpty()) continue;
+                String line = "对话：" + ctx + "\n我：" + clip(e.reply, 120) + "\n";
+                if (ex.length() + line.length() > 500) break;
+                ex.append(line);
+                used++;
+            }
+        }
+
+        StringBuilder p = new StringBuilder();
+        p.append("<|im_start|>system\n").append(SYSTEM).append("<|im_end|>\n");
+        p.append("<|im_start|>user\n");
+        p.append("【聊天记录】\n").append(conv);
+        if (ex.length() > 0) p.append("\n【我过去的回复风格】\n").append(ex);
+        p.append("\n请直接输出我现在可以发送的 3 条回复，每行一条：");
+        if (thinking) p.append("\n/no_think");
+        p.append("<|im_end|>\n<|im_start|>assistant\n");
+        return p.toString();
+    }
+
+    private static String lastMessages(String contextJson) {
+        if (contextJson == null) return "";
+        try {
+            JSONArray arr = new JSONArray(contextJson);
+            int start = Math.max(0, arr.length() - 2);
+            StringBuilder sb = new StringBuilder();
+            for (int i = start; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (sb.length() > 0) sb.append(" / ");
+                sb.append(o.optBoolean("mine") ? "我：" : "对方：");
+                sb.append(clip(o.optString("text"), 80));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return clip(contextJson, 100);
+        }
+    }
+
+    public static List<String> parseCandidates(String raw) {
+        ArrayList<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        String s = raw.replace("<|im_end|>", "").replace("<|endoftext|>", "");
+        int close = s.lastIndexOf("</think>");
+        if (close >= 0) s = s.substring(close + 8);
+        else if (s.contains("<think>")) s = s.substring(s.lastIndexOf("<think>") + 7);
+        s = s.trim();
+
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        String[] lines = s.split("\\r?\\n");
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            t = t.replaceFirst("^\\s*(?:\\d+\\s*[.、)）]|[①②③④⑤⑥]|[-*•])\\s*", "");
+            t = stripQuotes(t);
+            if (t.isEmpty() || t.length() > 300) continue;
+            if (t.startsWith("以下是") && (t.contains("候选") || t.contains("回复"))) continue;
+            if (t.startsWith("候选回复") || t.startsWith("解释：") || t.startsWith("说明：")) continue;
+            seen.add(t);
+        }
+        out.addAll(seen);
+        if (out.isEmpty() && !s.isEmpty()) {
+            for (String part : s.split("\\s*\\|\\|?\\s*")) {
+                String t = stripQuotes(part.trim());
+                if (!t.isEmpty()) {
+                    seen.add(t);
+                    if (seen.size() >= 3) break;
+                }
+            }
+            out.clear();
+            out.addAll(seen);
+        }
+        if (out.size() > 3) return new ArrayList<>(out.subList(0, 3));
+        return out;
+    }
+
+    private static String stripQuotes(String t) {
+        while (t.length() >= 2 && isQuote(t.charAt(0)) && isQuote(t.charAt(t.length() - 1))) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        if (!t.isEmpty() && (t.charAt(0) == '"' || t.charAt(0) == '“' || t.charAt(0) == '「')) {
+            t = t.substring(1).trim();
+        }
+        if (!t.isEmpty()) {
+            char c = t.charAt(t.length() - 1);
+            if (c == '"' || c == '”' || c == '」') t = t.substring(0, t.length() - 1).trim();
+        }
+        return t;
+    }
+
+    private static boolean isQuote(char c) {
+        return c == '"' || c == '“' || c == '”' || c == '\'' || c == '‘' || c == '’'
+                || c == '「' || c == '」' || c == '『' || c == '』';
+    }
+
+    private static String clip(String s, int n) {
+        if (s == null) return "";
+        s = s.replace('\n', ' ');
+        return s.length() <= n ? s : s.substring(0, n) + "…";
+    }
+}

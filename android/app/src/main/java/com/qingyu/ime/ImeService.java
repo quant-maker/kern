@@ -1,0 +1,709 @@
+package com.qingyu.ime;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.inputmethodservice.InputMethodService;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class ImeService extends InputMethodService implements KeyboardView.Listener {
+    private static final String TAG = "QingyuIme";
+    private static volatile ImeService INSTANCE;
+
+    private ChatStore store;
+    private PinyinEngine pinyin;
+    private ExecutorService io;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private LinearLayout aiBar;
+    private LinearLayout candBar;
+    private HorizontalScrollView aiScroll;
+    private TextView btnAi;
+    private TextView tvContext;
+    private TextView aiStatusView;
+    private KeyboardView keyboard;
+
+    private final StringBuilder composing = new StringBuilder();
+    private final List<PinyinEngine.Word> candidates = new ArrayList<>();
+
+    private boolean cnMode = true;
+    private boolean shift = false;
+    private boolean generating = false;
+    private boolean keyboardVisible = false;
+    private int genSeq = 0;
+    private String activeApp = "";
+    private EditorInfo currentEditor;
+
+    private final Runnable autoRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!keyboardVisible || generating) return;
+            if (aiScroll != null && aiScroll.getVisibility() == View.VISIBLE) return;
+            generate(false);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        store = new ChatStore(this);
+        io = Executors.newSingleThreadExecutor();
+        pinyin = new PinyinEngine(this);
+        pinyin.loadAsync(new Runnable() {
+            @Override
+            public void run() {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (composing.length() > 0) updateComposing();
+                    }
+                });
+            }
+        });
+        INSTANCE = this;
+    }
+
+    @Override
+    public View onCreateInputView() {
+        View v = getLayoutInflater().inflate(R.layout.ime_view, null);
+        aiBar = v.findViewById(R.id.aiBar);
+        candBar = v.findViewById(R.id.candBar);
+        aiScroll = v.findViewById(R.id.aiScroll);
+        btnAi = v.findViewById(R.id.btnAi);
+        tvContext = v.findViewById(R.id.tvContext);
+        keyboard = v.findViewById(R.id.keyboard);
+        keyboard.setListener(this);
+        keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
+        btnAi.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                onAiClicked();
+            }
+        });
+        TextView settings = v.findViewById(R.id.btnSettings);
+        settings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Intent i = new Intent(ImeService.this, SettingsActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            }
+        });
+        updateContextLabel();
+        return v;
+    }
+
+    @Override
+    public void onStartInput(EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        currentEditor = attribute;
+        activeApp = attribute != null && attribute.packageName != null ? attribute.packageName : "";
+        App.setActiveImePackage(activeApp);
+
+        cancelGeneration();
+        composing.setLength(0);
+        candidates.clear();
+        shift = false;
+        if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
+        clearAiBar();
+        renderCandidates();
+        updateContextLabel();
+        ChatReaderService.requestCapture();
+    }
+
+    @Override
+    public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        currentEditor = info;
+        keyboardVisible = true;
+        updateContextLabel();
+        main.removeCallbacks(autoRunnable);
+        if (App.autoSuggest(this) && !isSensitive(info)) {
+            main.postDelayed(autoRunnable, 1000);
+        }
+    }
+
+    @Override
+    public void onFinishInputView(boolean finishingInput) {
+        keyboardVisible = false;
+        main.removeCallbacks(autoRunnable);
+        if (generating) cancelGeneration();
+        super.onFinishInputView(finishingInput);
+    }
+
+    @Override
+    public void onFinishInput() {
+        App.setActiveImePackage(null);
+        super.onFinishInput();
+    }
+
+    @Override
+    public void onDestroy() {
+        INSTANCE = null;
+        if (io != null) io.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean onEvaluateFullscreenMode() {
+        return false;
+    }
+
+    static void onContextUpdated(String pkg) {
+        final ImeService s = INSTANCE;
+        if (s == null) return;
+        s.main.post(new Runnable() {
+            @Override
+            public void run() {
+                s.updateContextLabel();
+            }
+        });
+    }
+
+    private boolean isSensitive(EditorInfo info) {
+        if (info == null) return false;
+        int cls = info.inputType & InputType.TYPE_MASK_CLASS;
+        int var = info.inputType & InputType.TYPE_MASK_VARIATION;
+        if (cls == InputType.TYPE_CLASS_TEXT && (var == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                || var == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                || var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                || var == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT)) {
+            return true;
+        }
+        if (cls == InputType.TYPE_CLASS_NUMBER && var == InputType.TYPE_NUMBER_VARIATION_PASSWORD) return true;
+        return (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
+    }
+
+    private void updateContextLabel() {
+        if (tvContext == null) return;
+        List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
+        String label = App.appLabel(activeApp);
+        if (msgs.isEmpty()) {
+            tvContext.setText(label + " · 无上下文");
+        } else {
+            tvContext.setText(label + " · " + msgs.size() + " 条上下文");
+        }
+    }
+
+    @Override
+    public void onKey(String code) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (code.startsWith("sym:")) {
+            commitSymbol(code.substring(4));
+            return;
+        }
+        switch (code) {
+            case "BACK":
+                if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, shift, cnMode ? "中" : "英");
+                return;
+            case "DEL":
+                doDelete();
+                return;
+            case "SPACE":
+                doSpace();
+                return;
+            case "ENTER":
+                doEnter();
+                return;
+            case "LANG":
+                clearComposing();
+                cnMode = !cnMode;
+                if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, shift, cnMode ? "中" : "英");
+                return;
+            case "SHIFT":
+                shift = !shift;
+                if (keyboard != null) keyboard.setState(keyboard.getKeyboardLayout(), shift, cnMode ? "中" : "英");
+                return;
+            case "SYM":
+                if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_SYMBOLS, false, cnMode ? "中" : "英");
+                return;
+            case "NUM":
+                if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_NUMBERS, false, cnMode ? "中" : "英");
+                return;
+            case "COMMA":
+                commitPunctuation("，", ",");
+                return;
+            case "PERIOD":
+                commitPunctuation("。", ".");
+                return;
+            default:
+                break;
+        }
+        if (code.length() == 1 && Character.isLetter(code.charAt(0))) {
+            if (cnMode) {
+                composing.append(code.toLowerCase(Locale.ROOT));
+                updateComposing();
+            } else {
+                String s = shift ? code.toUpperCase(Locale.ROOT) : code;
+                ic.commitText(s, 1);
+                if (shift) {
+                    shift = false;
+                    if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
+                }
+            }
+        } else if (code.length() == 1) {
+            commitSymbol(code);
+        }
+    }
+
+    private void updateComposing() {
+        if (candBar == null) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() == 0) {
+            ic.setComposingText("", 1);
+            ic.finishComposingText();
+            candidates.clear();
+            renderCandidates();
+            return;
+        }
+        ic.setComposingText(composing.toString(), 1);
+        candidates.clear();
+        if (pinyin.isReady()) {
+            candidates.addAll(pinyin.query(composing.toString(), 24));
+        }
+        renderCandidates();
+    }
+
+    private void renderCandidates() {
+        if (candBar == null) return;
+        candBar.removeAllViews();
+        if (composing.length() == 0) return;
+        if (!pinyin.isReady()) {
+            addCandHint("拼音词典加载中…");
+            return;
+        }
+        if (candidates.isEmpty()) {
+            addCandHint("无候选 · 空格直接上屏");
+            return;
+        }
+        for (int i = 0; i < candidates.size(); i++) {
+            final PinyinEngine.Word w = candidates.get(i);
+            TextView tv = new TextView(this);
+            tv.setText(w.word);
+            tv.setTextSize(w.word.length() > 2 ? 18 : 20);
+            tv.setTextColor(0xFF1D2230);
+            tv.setPadding(dp(13), 0, dp(13), 0);
+            tv.setGravity(android.view.Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    commitCandidate(w);
+                }
+            });
+            candBar.addView(tv);
+        }
+    }
+
+    private void addCandHint(String s) {
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextSize(13);
+        tv.setTextColor(0xFF6B7280);
+        tv.setPadding(dp(8), 0, dp(8), 0);
+        tv.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        candBar.addView(tv);
+    }
+
+    private void commitCandidate(PinyinEngine.Word w) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        composing.setLength(0);
+        candidates.clear();
+        ic.commitText(w.word, 1);
+        if (shift) {
+            shift = false;
+            if (keyboard != null) keyboard.setState(keyboard.getKeyboardLayout(), false, cnMode ? "中" : "英");
+        }
+        renderCandidates();
+    }
+
+    private void commitFirstIfComposing() {
+        if (composing.length() == 0) return;
+        if (!candidates.isEmpty()) {
+            commitCandidate(candidates.get(0));
+        } else {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            String raw = composing.toString();
+            composing.setLength(0);
+            candidates.clear();
+            ic.commitText(raw, 1);
+            renderCandidates();
+        }
+    }
+
+    private void clearComposing() {
+        if (composing.length() == 0) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) {
+            ic.setComposingText("", 1);
+            ic.finishComposingText();
+        }
+        composing.setLength(0);
+        candidates.clear();
+        renderCandidates();
+    }
+
+    private void doDelete() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            composing.deleteCharAt(composing.length() - 1);
+            updateComposing();
+        } else {
+            ic.deleteSurroundingText(1, 0);
+        }
+    }
+
+    private void doSpace() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            commitFirstIfComposing();
+        } else {
+            ic.commitText(" ", 1);
+        }
+    }
+
+    private void doEnter() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) commitFirstIfComposing();
+        ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (!isSensitive(currentEditor)) recordTypedText(ic);
+        int action = currentEditor != null ? (currentEditor.imeOptions & EditorInfo.IME_MASK_ACTION)
+                : EditorInfo.IME_ACTION_UNSPECIFIED;
+        if (action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NONE) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+        } else {
+            ic.performEditorAction(action);
+        }
+    }
+
+    private void commitPunctuation(String cn, String en) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            commitFirstIfComposing();
+            ic = getCurrentInputConnection();
+            if (ic == null) return;
+        }
+        ic.commitText(cnMode ? cn : en, 1);
+    }
+
+    private void commitSymbol(String s) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            commitFirstIfComposing();
+            ic = getCurrentInputConnection();
+            if (ic == null) return;
+        }
+        ic.commitText(s, 1);
+        if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
+    }
+
+    private void recordTypedText(InputConnection ic) {
+        try {
+            CharSequence cs = ic.getTextBeforeCursor(800, 0);
+            if (cs == null) return;
+            String text = cs.toString().trim();
+            if (text.isEmpty() || text.length() > 600) return;
+            recordExample(text);
+        } catch (Throwable e) {
+            Log.w(TAG, "recordTypedText", e);
+        }
+    }
+
+    private void recordExample(String reply) {
+        final List<ChatStore.Msg> snap = store.getSnapshot(activeApp);
+        final String ctx = ChatStore.snapshotJson(snap);
+        final String app = activeApp;
+        final String text = reply;
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                store.recordExample(app, ctx, text, true);
+            }
+        });
+    }
+
+    private void onAiClicked() {
+        if (generating) {
+            cancelGeneration();
+            showAiStatus("已取消");
+            return;
+        }
+        generate(true);
+    }
+
+    private void cancelGeneration() {
+        if (!generating) return;
+        genSeq++;
+        generating = false;
+        ReplyEngine.get().cancel();
+        if (btnAi != null) btnAi.setText("✨ AI 回复");
+    }
+
+    private void generate(boolean userTriggered) {
+        if (isSensitive(currentEditor)) {
+            if (userTriggered) showAiStatus("密码或隐私输入框不使用 AI 回复");
+            return;
+        }
+        String id = ModelManager.defaultModelId(this);
+        String path = ModelManager.resolvePath(this, id);
+        if (path == null) {
+            if (userTriggered) showAiStatus("还没有模型：点右上角 ⚙ 下载");
+            return;
+        }
+        if (ReplyEngine.get().isBusy()) {
+            if (userTriggered) showAiStatus("上一轮还在收尾，稍等一下");
+            return;
+        }
+        List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
+        boolean fromClipboard = false;
+        if (msgs.isEmpty() && userTriggered) {
+            msgs = readClipboard();
+            fromClipboard = !msgs.isEmpty();
+        }
+        if (msgs.isEmpty()) {
+            if (userTriggered) showAiStatus("没读到聊天记录：在「轻语」里开启无障碍，或先复制聊天记录");
+            return;
+        }
+        if (fromClipboard) toast("已用剪贴板内容作为上下文");
+        List<ChatStore.Example> examples = store.similarExamples(activeApp, ChatStore.snapshotJson(msgs), 3, 80);
+        boolean thinking = ModelManager.isThinking(id);
+        final String prompt = PromptBuilder.build(msgs, examples, thinking);
+        if (prompt == null) {
+            if (userTriggered) showAiStatus("上下文为空");
+            return;
+        }
+        final int seq = ++genSeq;
+        generating = true;
+        if (btnAi != null) btnAi.setText("取消");
+        showAiStatus(ReplyEngine.get().isLoadedFor(path) ? "正在思考…" : "正在加载模型，首次会慢一些…");
+        ReplyEngine.get().submit(path, prompt, 220, 0.8f, App.contextSize(this), App.threadCount(this),
+                new ReplyEngine.Listener() {
+                    @Override
+                    public void onStart() {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (seq == genSeq && generating) {
+                                    setAiStatus(ReplyEngine.get().isLoadedFor(ModelManager.resolvePath(
+                                            ImeService.this, ModelManager.defaultModelId(ImeService.this)))
+                                            ? "正在思考…" : "正在加载模型，首次会慢一些…");
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onProgress(final String fullText) {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (seq != genSeq || !generating) return;
+                                String tail = fullText.replace('\n', ' ');
+                                if (tail.length() > 90) tail = tail.substring(tail.length() - 90);
+                                setAiStatus("生成中… " + tail);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onDone(final String text, final int code) {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (seq != genSeq) return;
+                                generating = false;
+                                if (btnAi != null) btnAi.setText("✨ AI 回复");
+                                if (code == -4) {
+                                    showAiStatus("上一轮还没结束，稍等一下再试");
+                                    return;
+                                }
+                                if (code == -3) {
+                                    showAiStatus("已取消");
+                                    return;
+                                }
+                                if (code != 0) {
+                                    String msg = (text == null || text.isEmpty()) ? "生成失败" : text;
+                                    if (msg.length() > 80) msg = msg.substring(0, 80);
+                                    showAiStatus("生成失败：" + msg);
+                                    return;
+                                }
+                                List<String> cands = PromptBuilder.parseCandidates(text);
+                                if (cands.isEmpty()) {
+                                    showAiStatus("模型没给出可用候选，再点一次试试");
+                                    return;
+                                }
+                                showAiCards(cands);
+                            }
+                        });
+                    }
+                });
+    }
+
+    private List<ChatStore.Msg> readClipboard() {
+        ArrayList<ChatStore.Msg> out = new ArrayList<>();
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return out;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return out;
+            CharSequence cs = clip.getItemAt(0).coerceToText(this);
+            if (cs == null) return out;
+            String text = cs.toString().trim();
+            if (text.length() < 2) return out;
+            long now = System.currentTimeMillis();
+            String[] lines = text.split("\\r?\\n");
+            for (String line : lines) {
+                line = line.trim();
+                if (line.isEmpty()) continue;
+                boolean mine;
+                String content = line;
+                if (line.startsWith("我：") || line.startsWith("我:")) {
+                    mine = true;
+                    content = line.substring(2).trim();
+                } else if (line.startsWith("对方：") || line.startsWith("对方:")
+                        || line.startsWith("他：") || line.startsWith("她：")) {
+                    mine = false;
+                    content = line.substring(2).trim();
+                } else {
+                    mine = false;
+                }
+                if (content.isEmpty()) continue;
+                if (content.length() > 200) content = content.substring(0, 200);
+                out.add(new ChatStore.Msg(mine, content, now));
+            }
+            if (out.isEmpty()) out.add(new ChatStore.Msg(false, text.length() > 1200 ? text.substring(0, 1200) : text, now));
+            if (out.size() > 12) out = new ArrayList<>(out.subList(out.size() - 12, out.size()));
+        } catch (Throwable e) {
+            Log.w(TAG, "readClipboard", e);
+        }
+        return out;
+    }
+
+    private void clearAiBar() {
+        aiStatusView = null;
+        if (aiBar != null) aiBar.removeAllViews();
+        if (aiScroll != null) aiScroll.setVisibility(View.GONE);
+    }
+
+    private void showAiStatus(String s) {
+        if (aiBar == null) return;
+        aiBar.removeAllViews();
+        aiStatusView = new TextView(this);
+        aiStatusView.setText(s);
+        aiStatusView.setTextSize(14);
+        aiStatusView.setTextColor(0xFF4B5563);
+        aiStatusView.setPadding(dp(8), dp(8), dp(8), dp(8));
+        aiStatusView.setSingleLine(true);
+        aiStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        aiStatusView.setBackgroundResource(R.drawable.bg_ai_card);
+        aiBar.addView(aiStatusView);
+        if (aiScroll != null) aiScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void setAiStatus(String s) {
+        if (aiStatusView != null) {
+            aiStatusView.setText(s);
+        } else {
+            showAiStatus(s);
+        }
+    }
+
+    private void showAiCards(List<String> cards) {
+        if (aiBar == null) return;
+        aiStatusView = null;
+        aiBar.removeAllViews();
+        for (final String s : cards) {
+            TextView tv = new TextView(this);
+            tv.setText(s);
+            tv.setTextSize(15);
+            tv.setTextColor(0xFF1D2230);
+            tv.setBackgroundResource(R.drawable.bg_ai_card);
+            tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+            tv.setMaxWidth(dp(260));
+            tv.setMaxLines(3);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            tv.setLayoutParams(lp);
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    insertAi(s);
+                }
+            });
+            aiBar.addView(tv);
+        }
+        TextView again = new TextView(this);
+        again.setText("换一批");
+        again.setTextSize(13);
+        again.setTextColor(0xFF5B5BD6);
+        again.setBackgroundResource(R.drawable.bg_chip);
+        again.setPadding(dp(12), dp(8), dp(12), dp(8));
+        again.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                if (!generating) generate(true);
+            }
+        });
+        aiBar.addView(again);
+        if (aiScroll != null) aiScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void insertAi(String text) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            ic.setComposingText("", 1);
+            composing.setLength(0);
+            candidates.clear();
+            renderCandidates();
+        }
+        ic.commitText(text, 1);
+        recordExample(text);
+        clearAiBar();
+    }
+
+    private void toast(String s) {
+        try {
+            Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}

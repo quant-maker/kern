@@ -1,0 +1,97 @@
+# 轻语 · 本地 LLM 输入法
+
+在 Android（OPPO Find X10 / arm64）上运行的本地 AI 输入法：用真输入法的方式接管键盘，读取当前聊天窗口，用手机上的 Qwen3 生成 3 条“像我”的回复，点选即插入输入框。聊天内容、输入和生成全部在手机本地完成。
+
+> APK 由 GitHub Actions 构建。在仓库的 **Releases** 页面下载最新的 `build-*` 里的 `app-debug.apk` 即可。
+
+## 现在能做什么（0.1.0）
+
+- 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
+- 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
+- 本地 Qwen3 推理（llama.cpp，JNI；arm64 CPU，Q4_K_M）
+- 一次生成 3 条候选，点一下插入输入框，**不会自动发送**
+- 打开键盘自动生成（可在设置里关）
+- 没读到聊天记录时，可以把聊天记录复制到剪贴板再点「✨ AI 回复」
+- 本地学习样本采集（上下文 → 我的回复），一键导出 JSONL，供电脑上做 LoRA 微调
+- 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
+- 密码框/隐私输入框自动禁用 AI 生成和记录
+
+## 安装与首次设置
+
+1. 从 Releases 下载 `app-debug.apk` 安装（需要允许该来源安装）。
+2. 打开「轻语」：
+   - ① 点“输入法设置”→ 启用“轻语输入法”
+   - ② 点“选择输入法”→ 选“轻语”
+   - ③ 点“无障碍设置”→ 开启“轻语 · 读取聊天上下文”
+3. 在「本地模型」下载 **Qwen3-4B-Instruct-2507**（约 2.38GB；网络/内存吃紧选 1.7B），下载完成后点“使用”。
+4. 打开微信聊天 → 点输入框 → 切到轻语键盘。键盘上方会出现 AI 候选；点一条即插入，然后按你自己的发送键发送。
+
+没有读到聊天记录时，键盘会显示“无上下文”。这时长按复制对方消息，再点「✨ AI 回复」，会以剪贴板内容作为上下文生成。
+
+## 模型与速度说明
+
+| 模型 | 文件 | 大小 | 特点 |
+|---|---|---|---|
+| Qwen3-4B-Instruct-2507 Q4_K_M | `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | 2.38 GB | 默认推荐，回复质量更好 |
+| Qwen3-1.7B Q4_K_M | `Qwen3-1.7B-Q4_K_M.gguf` | 1.06 GB | 更快、更省电；会关闭 thinking |
+
+两者都从 ModelScope 的 `unsloth` 仓库下载，国内网络无需代理。模型下载到 App 专属目录，不经过任何服务器。
+
+首次加载模型需要几秒到十几秒；生成 3 条候选一般需要十几秒（取决于机型和模型）。之后会复用已加载的模型。
+
+## 隐私
+
+- 只有下载模型时会联网。
+- 聊天文本、输入文本、生成结果、学习样本都在本机。
+- 无障碍服务在配置里**限定了 6 个包名**，并且只有在轻语键盘处于该 App 的输入框时才抓取当前窗口。
+- 密码框、隐私输入框（`IME_FLAG_NO_PERSONALIZED_LEARNING`）会跳过 AI。
+- 不自动发送任何消息。
+
+## 项目结构
+
+```
+android/                         Android 工程（Java，无 AndroidX/Compose 依赖）
+  app/src/main/java/com/qingyu/ime/
+    ImeService.java              键盘服务、AI 候选、输入法交互
+    KeyboardView.java            自绘键盘
+    PinyinEngine.java            拼音前缀词典（assets/pinyin_dict.tsv.gz）
+    ChatReaderService.java       无障碍读取聊天窗口
+    ChatStore.java               SQLite：snapshots / examples
+    PromptBuilder.java           聊天记录 → ChatML prompt；解析 3 条候选
+    ReplyEngine.java             llama 单线程队列、加载/取消/流式
+    LlamaBridge.java             JNI 声明
+    ModelManager.java            ModelScope 下载 / GGUF 导入
+    SettingsActivity.java        设置、诊断、导出
+  app/src/main/cpp/
+    llama_jni.cpp                llama.cpp JNI
+    llama.cpp/                   裁剪后的 llama.cpp 源码（MIT）
+.github/workflows/android.yml    GitHub Actions：构建 APK → Release
+docs/ARCHITECTURE.md             设计、数据流、学习闭环
+.bootstrap/                      词典生成与（可选）本地工具链脚本
+```
+
+## 自己构建
+
+本项目不需要本地 Android 环境：push 到 `main` 或手动触发 `Android APK` workflow 即可。workflow 会安装 JDK 17 / Android SDK 34 / NDK r27c / CMake 3.22.1，用 Gradle 8.7 构建，把 `app-debug.apk` 上传为 artifact 并发布到 Releases。
+
+## 持续学习路线
+
+当前版本在手机上只做**采集 + 检索记忆**：每次发送或采纳候选时，把（上下文 JSON → 我的回复）写入本机 SQLite；生成时用字符 bigram 相似度检索最近/最相似的 80 条样本，把最相似的 2 条注入 prompt，模仿你的语气。
+
+真正的权重更新走离线闭环：设置里导出 JSONL → 电脑上用 llama.cpp / PEFT 对 Qwen3 做 LoRA → 合并/转换 GGUF → 手机导入切换。后续会补上训练脚本和适配器加载（llama.cpp 的 LoRA 支持）。在手机上直接训练 4B 模型并不现实，所以“在线”指持续采集与检索记忆，不是在线反向传播。
+
+## 已知限制 / 下一步
+
+- 无障碍节点读取依赖各聊天 App 的控件结构。微信/飞书/小红书可能在不同版本改布局；如果抓不到，先用剪贴板兜底，后续加无障碍截图 + OCR。
+- 拼音引擎目前是前缀词典（可选词），还没有整句 DP、模糊音、云输入。
+- 没有自动发送，发送键行为取决于聊天 App 对 Enter/IME_ACTION 的处理。
+- 首次上真机后需要看 `诊断` 卡片里的“最近抓取”来确认各 App 的无障碍输出。
+- 尚未做 LoRA 训练/合并脚本（路线见 docs/ARCHITECTURE.md）。
+
+## 致谢 / 许可
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT），本仓库内置了裁剪后的源码
+- Qwen3 模型：遵循其各自许可
+- 词典构建使用 [jieba](https://github.com/fxsjy/jieba) 词频和 [pypinyin](https://github.com/mozillazg/python-pinyin) 读音
+
+本仓库代码采用 MIT License，见 `LICENSE`。

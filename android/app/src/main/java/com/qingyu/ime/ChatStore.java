@@ -1,0 +1,282 @@
+package com.qingyu.ime;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Local store: accessibility snapshots (context) and (context -> my reply)
+ * samples used for style retrieval and offline LoRA training.
+ */
+public final class ChatStore {
+    private static final String TAG = "QingyuStore";
+
+    public static final class Msg {
+        public final boolean mine;
+        public final String text;
+        public final long ts;
+
+        public Msg(boolean mine, String text, long ts) {
+            this.mine = mine;
+            this.text = text;
+            this.ts = ts;
+        }
+    }
+
+    public static final class Example {
+        public final long id;
+        public final String app;
+        public final String contextJson;
+        public final String reply;
+        public final boolean accepted;
+        public final long ts;
+
+        Example(long id, String app, String contextJson, String reply, boolean accepted, long ts) {
+            this.id = id;
+            this.app = app;
+            this.contextJson = contextJson;
+            this.reply = reply;
+            this.accepted = accepted;
+            this.ts = ts;
+        }
+
+        /** One JSONL line for offline LoRA fine-tuning. */
+        public String toJsonLine() {
+            return "{\"app\":" + jsonString(app)
+                    + ",\"context\":" + (contextJson == null || contextJson.isEmpty() ? "[]" : contextJson)
+                    + ",\"reply\":" + jsonString(reply)
+                    + ",\"accepted\":" + accepted
+                    + ",\"ts\":" + ts + "}";
+        }
+
+        private static String jsonString(String s) {
+            if (s == null) return "null";
+            StringBuilder sb = new StringBuilder(s.length() + 16);
+            sb.append('"');
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                switch (c) {
+                    case '"': sb.append("\\\""); break;
+                    case '\\': sb.append("\\\\"); break;
+                    case '\n': sb.append("\\n"); break;
+                    case '\r': sb.append("\\r"); break;
+                    case '\t': sb.append("\\t"); break;
+                    default:
+                        if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                        else sb.append(c);
+                }
+            }
+            sb.append('"');
+            return sb.toString();
+        }
+    }
+
+    private final Helper helper;
+    private SQLiteDatabase db;
+
+    public ChatStore(Context c) {
+        this.helper = new Helper(c.getApplicationContext());
+    }
+
+    private synchronized SQLiteDatabase db() {
+        if (db == null) db = helper.getWritableDatabase();
+        return db;
+    }
+
+    public synchronized void saveSnapshot(String app, List<Msg> msgs) {
+        SQLiteDatabase d = db();
+        d.beginTransaction();
+        try {
+            d.delete("snapshots", "app=?", new String[]{app});
+            ContentValues cv = new ContentValues();
+            int i = 0;
+            for (Msg m : msgs) {
+                cv.clear();
+                cv.put("app", app);
+                cv.put("ord", i++);
+                cv.put("mine", m.mine ? 1 : 0);
+                cv.put("text", m.text);
+                cv.put("ts", m.ts);
+                d.insert("snapshots", null, cv);
+            }
+            d.setTransactionSuccessful();
+        } finally {
+            d.endTransaction();
+        }
+    }
+
+    public synchronized List<Msg> getSnapshot(String app) {
+        ArrayList<Msg> out = new ArrayList<>();
+        if (app == null || app.isEmpty()) return out;
+        try (Cursor c = db().query("snapshots", new String[]{"mine", "text", "ts"},
+                "app=?", new String[]{app}, null, null, "ord ASC")) {
+            while (c.moveToNext()) {
+                out.add(new Msg(c.getInt(0) == 1, c.getString(1), c.getLong(2)));
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "getSnapshot failed", e);
+        }
+        return out;
+    }
+
+    public synchronized void recordExample(String app, String contextJson, String reply, boolean accepted) {
+        if (reply == null || reply.trim().isEmpty()) return;
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put("app", app == null ? "" : app);
+            cv.put("context_json", contextJson == null ? "[]" : contextJson);
+            cv.put("reply", reply);
+            cv.put("accepted", accepted ? 1 : 0);
+            cv.put("ts", System.currentTimeMillis());
+            db().insert("examples", null, cv);
+        } catch (Throwable e) {
+            Log.e(TAG, "recordExample failed", e);
+        }
+    }
+
+    public synchronized int countExamples() {
+        try (Cursor c = db().rawQuery("select count(*) from examples", null)) {
+            if (c.moveToFirst()) return c.getInt(0);
+        } catch (Throwable e) {
+            Log.e(TAG, "count failed", e);
+        }
+        return 0;
+    }
+
+    public synchronized List<Example> allExamples() {
+        ArrayList<Example> out = new ArrayList<>();
+        try (Cursor c = db().query("examples", new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
+                null, null, null, null, "id ASC")) {
+            while (c.moveToNext()) {
+                out.add(new Example(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4) == 1, c.getLong(5)));
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "allExamples failed", e);
+        }
+        return out;
+    }
+
+    /**
+     * Retrieves past (context -> reply) examples with a similar conversation
+     * context, using character-bigram Jaccard similarity.
+     */
+    public synchronized List<Example> similarExamples(String app, String queryContextJson, int limit, int pool) {
+        ArrayList<Example> poolList = new ArrayList<>();
+        try (Cursor c = db().query("examples", new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
+                "accepted=1", null, null, null, "id DESC", String.valueOf(pool))) {
+            while (c.moveToNext()) {
+                poolList.add(new Example(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4) == 1, c.getLong(5)));
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "similarExamples failed", e);
+            return new ArrayList<>();
+        }
+        Set<String> q = bigrams(flatten(queryContextJson));
+        final ArrayList<Example> scored = new ArrayList<>();
+        final ArrayList<Double> scores = new ArrayList<>();
+        for (Example e : poolList) {
+            Set<String> s = bigrams(flatten(e.contextJson));
+            double sim = jaccard(q, s);
+            if (e.app != null && e.app.equals(app)) sim += 0.02;
+            scored.add(e);
+            scores.add(sim);
+        }
+        // insertion sort by score desc (pool is small)
+        for (int i = 1; i < scored.size(); i++) {
+            Example e = scored.get(i);
+            double sc = scores.get(i);
+            int j = i - 1;
+            while (j >= 0 && scores.get(j) < sc) {
+                scores.set(j + 1, scores.get(j));
+                scored.set(j + 1, scored.get(j));
+                j--;
+            }
+            scores.set(j + 1, sc);
+            scored.set(j + 1, e);
+        }
+        ArrayList<Example> out = new ArrayList<>();
+        for (int i = 0; i < scored.size() && out.size() < limit; i++) {
+            if (scores.get(i) > 0.05) out.add(scored.get(i));
+        }
+        return out;
+    }
+
+    public synchronized void clearAll() {
+        db().delete("snapshots", null, null);
+        db().delete("examples", null, null);
+    }
+
+    public static String snapshotJson(List<Msg> msgs) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (Msg m : msgs) {
+                JSONObject o = new JSONObject();
+                o.put("mine", m.mine);
+                o.put("text", m.text);
+                arr.put(o);
+            }
+        } catch (Throwable ignored) {
+        }
+        return arr.toString();
+    }
+
+    private static String flatten(String contextJson) {
+        if (contextJson == null) return "";
+        try {
+            JSONArray arr = new JSONArray(contextJson);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) sb.append(o.optString("text")).append('\n');
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return contextJson;
+        }
+    }
+
+    private static Set<String> bigrams(String s) {
+        HashSet<String> set = new HashSet<>();
+        if (s == null) return set;
+        String t = s.replaceAll("\\s+", "");
+        for (int i = 0; i + 1 < t.length(); i++) set.add(t.substring(i, i + 2));
+        return set;
+    }
+
+    private static double jaccard(Set<String> a, Set<String> b) {
+        if (a.isEmpty() || b.isEmpty()) return 0;
+        int inter = 0;
+        for (String s : a) if (b.contains(s)) inter++;
+        int union = a.size() + b.size() - inter;
+        return union == 0 ? 0 : (double) inter / union;
+    }
+
+    private static final class Helper extends SQLiteOpenHelper {
+        Helper(Context c) {
+            super(c, "qingyu.db", null, 1);
+        }
+
+        @Override
+        public void onCreate(SQLiteDatabase d) {
+            d.execSQL("create table if not exists snapshots (" +
+                    "app text not null, ord integer not null, mine integer not null, text text not null, ts integer not null, primary key(app, ord))");
+            d.execSQL("create table if not exists examples (" +
+                    "id integer primary key autoincrement, app text, context_json text, reply text, accepted integer, ts integer)");
+        }
+
+        @Override
+        public void onUpgrade(SQLiteDatabase d, int oldVersion, int newVersion) {
+        }
+    }
+}

@@ -1,0 +1,685 @@
+package com.qingyu.ime;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class SettingsActivity extends Activity {
+    private static final int REQ_EXPORT = 41;
+    private static final int REQ_IMPORT = 42;
+    private static final int TEXT = 0xFF1D2230;
+    private static final int MUTED = 0xFF6B7280;
+    private static final int ACCENT = 0xFF5B5BD6;
+
+    private LinearLayout root;
+    private LinearLayout modelContainer;
+    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag;
+    private CheckBox autoCheck;
+    private ExecutorService io;
+    private Handler main;
+    private final Runnable refreshTask = new Runnable() {
+        @Override
+        public void run() {
+            refreshAll();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        io = Executors.newSingleThreadExecutor();
+        main = new Handler(Looper.getMainLooper());
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(22), dp(18), dp(30));
+        sv.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(sv);
+
+        buildHeader();
+        buildSetup();
+        buildModels();
+        buildLearning();
+        buildDiagnostics();
+        buildFooter();
+        refreshAll();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshAll();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (io != null) io.shutdownNow();
+        if (main != null) main.removeCallbacks(refreshTask);
+        super.onDestroy();
+    }
+
+    private void buildHeader() {
+        TextView title = tv("轻语", 30, TEXT, true);
+        root.addView(title);
+        TextView sub = tv("本地 LLM 输入法 · 0.1.0 · 聊天内容不离开手机", 13, MUTED, false);
+        sub.setPadding(0, dp(2), 0, dp(18));
+        root.addView(sub);
+    }
+
+    private void buildSetup() {
+        LinearLayout card = card("三步用起来");
+
+        tvIme = tv("", 14, TEXT, false);
+        addStatusRow(card, tvIme, "输入法设置", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+                } catch (Throwable e) {
+                    toast("无法打开系统输入法设置");
+                }
+            }
+        });
+
+        tvPicker = tv("", 14, TEXT, false);
+        addStatusRow(card, tvPicker, "选择输入法", new Runnable() {
+            @Override
+            public void run() {
+                showPicker();
+            }
+        });
+
+        tvA11y = tv("", 14, TEXT, false);
+        addStatusRow(card, tvA11y, "无障碍设置", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Throwable e) {
+                    toast("无法打开无障碍设置");
+                }
+            }
+        });
+
+        TextView tip = tv("用法：打开微信/小红书/抖音/飞书/Soul 的聊天窗口 → 调出轻语键盘 → 键盘上方会自动出现 AI 候选，点一条即插入输入框。\n" +
+                "如果自动读取不生效，先长按复制对方的消息，再点键盘上的「✨ AI 回复」。", 13, MUTED, false);
+        tip.setLineSpacing(dp(3), 1f);
+        tip.setPadding(0, dp(10), 0, dp(2));
+        card.addView(tip);
+    }
+
+    private void buildModels() {
+        LinearLayout card = card("本地模型");
+        modelContainer = new LinearLayout(this);
+        modelContainer.setOrientation(LinearLayout.VERTICAL);
+        card.addView(modelContainer);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        row.setPadding(0, dp(6), 0, dp(2));
+        addChip(row, "导入 GGUF", new Runnable() {
+            @Override
+            public void run() {
+                pickModelFile();
+            }
+        });
+        addChip(row, "刷新", new Runnable() {
+            @Override
+            public void run() {
+                refreshAll();
+            }
+        });
+        card.addView(row);
+
+        TextView note = tv("推荐 Qwen3-4B-Instruct-2507（约 2.38GB，质量最好）。内存紧张或想更快可选 1.7B。下载走 ModelScope，国内网络可用；没有模型时 AI 按钮不会工作。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, dp(8), 0, 0);
+        card.addView(note);
+    }
+
+    private void buildLearning() {
+        LinearLayout card = card("持续学习");
+        autoCheck = new CheckBox(this);
+        autoCheck.setText("打开键盘时自动生成 3 条回复");
+        autoCheck.setTextSize(14);
+        autoCheck.setTextColor(TEXT);
+        autoCheck.setPadding(0, dp(4), 0, dp(4));
+        autoCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                App.prefs(SettingsActivity.this).edit().putBoolean("auto_suggest", isChecked).apply();
+            }
+        });
+        card.addView(autoCheck);
+
+        tvLearnCount = tv("", 13, MUTED, false);
+        tvLearnCount.setPadding(0, dp(6), 0, dp(4));
+        card.addView(tvLearnCount);
+
+        TextView note = tv("每次发送的消息、以及你点选的 AI 候选，都会记录为「上下文 → 我的回复」样本，全部保存在本机 SQLite。\n" +
+                "导出 JSONL 后可以在电脑上做 LoRA 微调，再把新 GGUF/适配器导回手机。在线只做本地检索记忆，不联网训练。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, 0, 0, dp(8));
+        card.addView(note);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "导出 JSONL", new Runnable() {
+            @Override
+            public void run() {
+                exportTrainingData();
+            }
+        });
+        addChip(row, "清空数据", new Runnable() {
+            @Override
+            public void run() {
+                confirmClear();
+            }
+        });
+        card.addView(row);
+    }
+
+    private void buildDiagnostics() {
+        LinearLayout card = card("诊断");
+        tvDiag = tv("", 11, MUTED, false);
+        tvDiag.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tvDiag.setLineSpacing(dp(2), 1f);
+        tvDiag.setTextIsSelectable(true);
+        card.addView(tvDiag);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        row.setPadding(0, dp(8), 0, 0);
+        addChip(row, "刷新", new Runnable() {
+            @Override
+            public void run() {
+                refreshAll();
+            }
+        });
+        addChip(row, "复制诊断", new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("轻语诊断", buildDiag()));
+                    toast("诊断信息已复制");
+                } catch (Throwable e) {
+                    toast("复制失败");
+                }
+            }
+        });
+        card.addView(row);
+    }
+
+    private void buildFooter() {
+        TextView footer = tv("隐私：只有下载模型时会联网；聊天内容、输入内容和生成的候选都在本机处理。\n" +
+                "无障碍服务只读取上面列出的 6 个聊天 App 的当前窗口文字，并在你使用轻语键盘时读取。\n" +
+                "本版本由 GitHub Actions 构建。", 12, MUTED, false);
+        footer.setLineSpacing(dp(2), 1f);
+        footer.setPadding(dp(2), dp(6), dp(2), 0);
+        root.addView(footer);
+    }
+
+    private LinearLayout card(String title) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(8));
+        card.setBackgroundResource(R.drawable.bg_card);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(14);
+        card.setLayoutParams(lp);
+        TextView t = tv(title, 17, TEXT, true);
+        t.setPadding(0, 0, 0, dp(6));
+        card.addView(t);
+        root.addView(card);
+        return card;
+    }
+
+    private void addStatusRow(LinearLayout card, TextView tv, String chipText, final Runnable click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(5), 0, dp(5));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tv.setLayoutParams(lp);
+        row.addView(tv);
+        addChip(row, chipText, click);
+        card.addView(row);
+    }
+
+    private void addChip(LinearLayout row, String text, final Runnable click) {
+        TextView chip = tv(text, 13.5f, ACCENT, false);
+        chip.setBackgroundResource(R.drawable.bg_chip);
+        chip.setPadding(dp(13), dp(7), dp(13), dp(7));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                click.run();
+            }
+        });
+        row.addView(chip);
+    }
+
+    private TextView tv(String text, float sp, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTextColor(color);
+        if (bold) tv.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        return tv;
+    }
+
+    private void refreshAll() {
+        if (tvIme == null) return;
+        boolean imeOn = false;
+        boolean selected = false;
+        try {
+            String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
+            imeOn = enabled != null && enabled.contains("com.qingyu.ime");
+            String def = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            selected = def != null && def.startsWith("com.qingyu.ime");
+        } catch (Throwable ignored) {
+        }
+        tvIme.setText(imeOn ? "① 输入法已启用" : "① 输入法未启用");
+        tvPicker.setText(selected ? "② 轻语已是当前输入法" : "② 当前不是轻语，需要在任意输入框里切换");
+        tvA11y.setText(ChatReaderService.isEnabled(this)
+                ? "③ 无障碍已开启，会自动读取聊天" : "③ 无障碍未开启，读不到聊天历史");
+
+        if (ModelManager.defaultModelId(this).isEmpty()) {
+            for (ModelManager.Model m : ModelManager.BUILTIN) {
+                if (ModelManager.fileFor(this, m).isFile()) {
+                    ModelManager.setDefault(this, m.id);
+                    break;
+                }
+            }
+        }
+
+        renderModels();
+        tvLearnCount.setText("已记录 " + storeCount() + " 条（上下文 → 我的回复）样本");
+        autoCheck.setChecked(App.autoSuggest(this));
+        tvDiag.setText(buildDiag());
+
+        main.removeCallbacks(refreshTask);
+        if (anyDownloadRunning()) main.postDelayed(refreshTask, 2000);
+    }
+
+    private int storeCount() {
+        try {
+            return new ChatStore(this).countExamples();
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private boolean anyDownloadRunning() {
+        for (ModelManager.Model m : ModelManager.BUILTIN) {
+            if (ModelManager.fileFor(this, m).isFile()) continue;
+            int s = ModelManager.downloadStatus(this, m);
+            if (s == DownloadManager.STATUS_RUNNING || s == DownloadManager.STATUS_PENDING) return true;
+        }
+        return false;
+    }
+
+    private void renderModels() {
+        if (modelContainer == null) return;
+        modelContainer.removeAllViews();
+        String current = ModelManager.defaultModelId(this);
+        List<ModelManager.Model> list = new ArrayList<>(Arrays.asList(ModelManager.BUILTIN));
+        for (ModelManager.Model m : ModelManager.allModels(this)) {
+            if (!m.builtIn) list.add(m);
+        }
+        for (ModelManager.Model m : list) {
+            addModelRow(modelContainer, m, current != null && current.equals(m.id));
+        }
+    }
+
+    private void addModelRow(LinearLayout container, final ModelManager.Model m, boolean current) {
+        boolean exists = ModelManager.fileFor(this, m).isFile();
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(0, dp(10), 0, dp(10));
+
+        TextView name = tv(m.name, 14.5f, TEXT, true);
+        item.addView(name);
+
+        String status;
+        if (m.builtIn) {
+            int ds = ModelManager.downloadStatus(this, m);
+            if (exists) {
+                status = "已下载 " + ModelManager.humanSize(ModelManager.fileFor(this, m).length());
+            } else if (ds == DownloadManager.STATUS_RUNNING || ds == DownloadManager.STATUS_PENDING) {
+                status = "下载中…（通知栏可看进度）";
+            } else if (ds == DownloadManager.STATUS_FAILED) {
+                status = "下载失败，可重试";
+            } else {
+                status = "未下载 · " + m.sizeMb + " MB";
+            }
+        } else {
+            status = "本地文件 · " + ModelManager.humanSize(ModelManager.fileFor(this, m).length());
+        }
+        if (current && exists) status += " · 当前使用";
+        TextView info = tv(status, 12, MUTED, false);
+        info.setPadding(0, dp(2), 0, dp(4));
+        item.addView(info);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        if (exists) {
+            if (!current) {
+                addChip(row, "使用", new Runnable() {
+                    @Override
+                    public void run() {
+                        ModelManager.setDefault(SettingsActivity.this, m.id);
+                        toast("已切换到 " + m.name);
+                        refreshAll();
+                    }
+                });
+            }
+            addChip(row, "删除", new Runnable() {
+                @Override
+                public void run() {
+                    confirmDelete(m);
+                }
+            });
+        } else if (m.builtIn) {
+            addChip(row, "下载", new Runnable() {
+                @Override
+                public void run() {
+                    startDownload(m);
+                }
+            });
+        }
+        item.addView(row);
+        container.addView(item);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFFE9ECF4);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        divider.setLayoutParams(dlp);
+        container.addView(divider);
+    }
+
+    private void startDownload(ModelManager.Model m) {
+        int st = ModelManager.downloadStatus(this, m);
+        if (st == DownloadManager.STATUS_RUNNING || st == DownloadManager.STATUS_PENDING) {
+            toast("正在下载中，通知栏可看进度");
+            return;
+        }
+        String err = ModelManager.download(this, m);
+        if (err != null) {
+            toast(err);
+        } else {
+            toast("已开始下载（" + m.sizeMb + " MB），完成后通知栏提示");
+            main.postDelayed(refreshTask, 1500);
+        }
+    }
+
+    private void confirmDelete(final ModelManager.Model m) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除模型？")
+                .setMessage(m.name + " 将从手机删除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        ModelManager.delete(SettingsActivity.this, m);
+                        toast("已删除");
+                        refreshAll();
+                    }
+                }).show();
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(this)
+                .setTitle("清空学习数据？")
+                .setMessage("将删除本机记录的所有聊天上下文和回复样本。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        io.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    new ChatStore(SettingsActivity.this).clearAll();
+                                } catch (Throwable ignored) {
+                                }
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        toast("已清空");
+                                        refreshAll();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }).show();
+    }
+
+    private void showPicker() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showInputMethodPicker();
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        } catch (Throwable e) {
+            toast("无法打开输入法选择");
+        }
+    }
+
+    private void pickModelFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Throwable e) {
+            toast("无法打开文件选择器");
+        }
+    }
+
+    private void exportTrainingData() {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            String name = "qingyu_training_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            startActivityForResult(i, REQ_EXPORT);
+        } catch (Throwable e) {
+            toast("无法创建导出文件");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            doExport(uri);
+        } else if (requestCode == REQ_IMPORT) {
+            doImport(uri);
+        }
+    }
+
+    private void doExport(final Uri uri) {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                int n = 0;
+                try {
+                    List<ChatStore.Example> all = new ChatStore(SettingsActivity.this).allExamples();
+                    OutputStream os = getContentResolver().openOutputStream(uri, "w");
+                    if (os == null) throw new IllegalStateException("无法写入");
+                    BufferedWriter w = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
+                    for (ChatStore.Example e : all) {
+                        w.write(e.toJsonLine());
+                        w.newLine();
+                        n++;
+                    }
+                    w.flush();
+                    w.close();
+                } catch (Throwable e) {
+                    final String msg = "导出失败：" + e.getMessage();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(msg);
+                        }
+                    });
+                    return;
+                }
+                final int count = n;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast("已导出 " + count + " 条样本");
+                    }
+                });
+            }
+        });
+    }
+
+    private void doImport(final Uri uri) {
+        final String display = queryName(uri);
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String name = display == null || display.trim().isEmpty() ? "imported.gguf" : display.trim();
+                    if (!name.toLowerCase(Locale.ROOT).endsWith(".gguf")) name = name + ".gguf";
+                    File dir = App.modelsDir(SettingsActivity.this);
+                    File dst = new File(dir, name);
+                    int i = 1;
+                    while (dst.exists()) {
+                        dst = new File(dir, name.replaceAll("\\.gguf$", "_" + i + ".gguf"));
+                        i++;
+                    }
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new IllegalStateException("无法读取文件");
+                    BufferedInputStream bis = new BufferedInputStream(in);
+                    BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(dst));
+                    byte[] buf = new byte[1024 * 1024];
+                    int r;
+                    while ((r = bis.read(buf)) > 0) bos.write(buf, 0, r);
+                    bos.flush();
+                    bos.close();
+                    bis.close();
+                    final String finalName = dst.getName();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("已导入 " + finalName + "，点「使用」切换");
+                            refreshAll();
+                        }
+                    });
+                } catch (Throwable e) {
+                    final String msg = "导入失败：" + e.getMessage();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(msg);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private String queryName(Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private String buildDiag() {
+        StringBuilder sb = new StringBuilder();
+        String modelId = ModelManager.defaultModelId(this);
+        String path = ModelManager.resolvePath(this, modelId);
+        sb.append("模型: ").append(path == null ? "未安装" : path).append('\n');
+        sb.append("推理: ").append(ReplyEngine.get().isBusy() ? "生成中" : "空闲");
+        if (ReplyEngine.get().getError() != null) sb.append(" · ").append(ReplyEngine.get().getError());
+        sb.append('\n');
+        sb.append("模型目录: ").append(App.modelsDir(this).getAbsolutePath()).append('\n');
+        sb.append("无障碍: ").append(ChatReaderService.isEnabled(this) ? "开" : "关").append('\n');
+        long ts = App.prefs(this).getLong("debug_capture_ts", 0);
+        sb.append("最近抓取: ").append(ts == 0 ? "无" : new SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(new Date(ts))).append('\n');
+        String cap = App.prefs(this).getString("debug_capture", "");
+        if (cap.isEmpty()) cap = "(还没有抓到聊天记录)";
+        sb.append(cap);
+        return sb.toString();
+    }
+
+    private void toast(String s) {
+        try {
+            Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}
