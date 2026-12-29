@@ -19,7 +19,7 @@
 │                                                                    │
 │  ImeService (InputMethodService)                                   │
 │   ├─ KeyboardView       自绘 40 键；拼音/英文/符号/数字            │
-│   ├─ PinyinEngine       assets/pinyin_dict.tsv.gz，精确拼音词典    │
+│   ├─ PinyinEngine       assets/pinyin_dict.bin，精确拼音词典（gzip）│
 │   ├─ 候选条 / AI 候选条 点选插入、换一批                          │
 │   └─ ReplyEngine ──JNI── llama.cpp (libqingyu_llama.so)            │
 │          ▲                    │                                     │
@@ -42,7 +42,7 @@
 
 - `ImeService` 继承 `InputMethodService`，`method.xml` 注册中/英两个 subtype。
 - `KeyboardView` 直接画键：4 行 QWERTY + 符号页 + 数字页。`canvas` 绘制比 40 个 Button 轻。
-- 拼音输入：按键追加到 `composing`，`setComposingText` 显示；`PinyinEngine.query(prefix)` 用二分查找 + 有界堆返回 top 24；候选条最多展示 24 个；点选 `commitText` 替换 composing。
+- 拼音输入：按键追加到 `composing`，`setComposingText` 显示；`PinyinEngine.query(pinyin)` 精确匹配（二分查找）返回 top 24；候选条最多展示 24 个；点选 `commitText` 替换 composing。词典资产故意命名为 `.bin`（内部是 gzip），因为 aapt2 会把 `.gz` 自动解压并改名成 `.tsv`，曾导致加载失败；加载时按 gzip 魔数识别。
 - 英文模式直接 `commitText`；Shift 只影响下一个字母。
 - “发送”键：如果编辑器声明了 `IME_ACTION_*` 就 `performEditorAction`，否则发送 Enter 键事件；是否真的发送由聊天 App 决定。用户也可以直接点 App 自己的发送按钮。
 - 密码/邮箱/隐私框（`IME_FLAG_NO_PERSONALIZED_LEARNING`）会禁用 AI 生成和学习记录。

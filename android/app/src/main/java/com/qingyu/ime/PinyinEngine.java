@@ -3,7 +3,10 @@ package com.qingyu.ime;
 import android.content.Context;
 import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,12 +63,28 @@ public final class PinyinEngine {
         t.start();
     }
 
+    /** The asset is gzip content under a non-.gz name so aapt2 does not rewrite it. */
+    private static InputStream openDict(Context c) throws IOException {
+        InputStream in;
+        try {
+            in = c.getAssets().open("pinyin_dict.bin");
+        } catch (IOException e) {
+            in = c.getAssets().open("pinyin_dict.tsv");
+        }
+        BufferedInputStream bin = new BufferedInputStream(in);
+        bin.mark(2);
+        int b1 = bin.read();
+        int b2 = bin.read();
+        bin.reset();
+        if (b1 == 0x1f && b2 == 0x8b) return new GZIPInputStream(bin);
+        return bin;
+    }
+
     private void load() throws Exception {
         ArrayList<String> py = new ArrayList<>(360000);
         ArrayList<String> wd = new ArrayList<>(360000);
         ArrayList<Integer> fr = new ArrayList<>(360000);
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(
-                new GZIPInputStream(context.getAssets().open("pinyin_dict.tsv.gz")), "UTF-8"))) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(openDict(context), "UTF-8"))) {
             String line;
             while ((line = r.readLine()) != null) {
                 int t1 = line.indexOf('\t');

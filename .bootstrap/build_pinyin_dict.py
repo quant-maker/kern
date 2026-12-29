@@ -10,7 +10,7 @@ from pypinyin import lazy_pinyin, Style  # noqa: E402
 from pypinyin.phrases_dict import phrases_dict  # noqa: E402
 
 CJK = re.compile(r"^[\u4e00-\u9fff]+$")
-OUT = os.path.join(ROOT, "android", "app", "src", "main", "assets", "pinyin_dict.tsv.gz")
+OUT = os.path.join(ROOT, "android", "app", "src", "main", "assets", "pinyin_dict.bin")
 CAP_PER_PINYIN = 24
 
 

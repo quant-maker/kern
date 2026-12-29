@@ -55,7 +55,7 @@ android/                         Android 工程（Java，无 AndroidX/Compose �
   app/src/main/java/com/qingyu/ime/
     ImeService.java              键盘服务、AI 候选、输入法交互
     KeyboardView.java            自绘键盘
-    PinyinEngine.java            拼音词典引擎（assets/pinyin_dict.tsv.gz）
+    PinyinEngine.java            拼音词典引擎（assets/pinyin_dict.bin，gzip）
     ChatReaderService.java       无障碍读取聊天窗口
     ChatStore.java               SQLite：snapshots / examples
     PromptBuilder.java           聊天记录 → ChatML prompt；解析 3 条候选
