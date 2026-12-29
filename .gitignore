@@ -12,7 +12,9 @@
 .bootstrap/create_repo.sh
 .bootstrap/askpass.sh
 .bootstrap/gh_*.sh
+.bootstrap/releases.json
 .bootstrap/wsl_git_push.sh
+dist/
 
 # Android / Gradle
 android/.gradle/
