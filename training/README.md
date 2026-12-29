@@ -128,7 +128,7 @@ Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守�
 
 ## 训练脚本的 CI smoke test
 
-GitHub Actions 里有一个手动 workflow `Training smoke (CPU)`（`.github/workflows/training-smoke.yml`）。它用 tiny Qwen2.5 走通 `prepare_sft_data → train_lora（含 --merge）`，用 tiny BERT 走通 `prepare_reranker_data → train_reranker（含 --export-onnx）`，不占 GPU。它还会跑 `training/check_onnx.py`，确认 ONNX 的输入/输出契约（`input_ids`/`attention_mask`，BERT 系还含 `token_type_ids`，输出 logits 形状正确）。改训练脚本后可以在 Actions 页面手动跑一次，防止把数据/训练/导出流程改坏。当前该 workflow 已跑通。
+GitHub Actions 里有一个手动 workflow `Training smoke (CPU)`（`.github/workflows/training-smoke.yml`）。它用 tiny Qwen2.5 走通 `prepare_sft_data → train_lora（含 --merge）`，用 tiny BERT 走通 `prepare_reranker_data → train_reranker（含 --export-onnx）`，不占 GPU。它还会跑 `training/check_onnx.py`，确认 ONNX 的输入/输出契约（`input_ids`/`attention_mask`，BERT 系还含 `token_type_ids`，输出 logits 形状正确）。另外用 `training/TokenizerCheck.java` 把 App 里的 Java WordPiece 分词器与 HuggingFace tokenizer 逐 ID/`token_type_ids` 对比（`hfl/chinese-lert-small` lower=true、`uer/chinese_roberta_L-6_H-512` lower=false，10 组用例），并用真实的 `hfl/chinese-lert-small`（15.1M）在样本上训练+导出 ONNX。改训练脚本后可以在 Actions 页面手动跑一次，防止把数据/训练/导出流程改坏。当前该 workflow 已跑通。
 
 ## 本地自测数据转换
 
