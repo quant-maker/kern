@@ -25,6 +25,8 @@ training/sft_data/
 training/sample_sft/
 training/reranker-out/
 training/lora-out/
+training/tokcheck/
+training/tokenizer_expected.tsv
 training/smoke_*/
 training/__pycache__/
 __pycache__/

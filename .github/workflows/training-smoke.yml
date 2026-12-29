@@ -14,6 +14,11 @@ jobs:
         with:
           python-version: '3.10'
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Install training dependencies (CPU)
         run: |
           python -m pip install --upgrade pip
@@ -75,3 +80,54 @@ jobs:
 
       - name: Verify reranker ONNX contract
         run: python training/check_onnx.py training/smoke_rr_out/reranker.onnx
+
+      - name: Java tokenizer vs HuggingFace
+        run: |
+          python - <<'PY'
+          import base64
+          from transformers import AutoTokenizer
+          pairs = [
+              ("今晚有空吗？", "可以，几点？"),
+              ("Hello World! 123", "mixed English 和中文 punctuation，测试。"),
+              ("对方：在吗\n我：在的", "在的，怎么了"),
+              ("café naïve 100%", "OK!"),
+              ("甲乙丙", "a/b:c"),
+          ]
+          models = [
+              ("hfl/chinese-lert-small", True),
+              ("uer/chinese_roberta_L-6_H-512", False),
+          ]
+          with open("training/tokenizer_expected.tsv", "w", encoding="utf-8") as f:
+              for model, lower in models:
+                  tok = AutoTokenizer.from_pretrained(model)
+                  print(model, "expected lower =", lower)
+                  for a, b in pairs:
+                      enc = tok(a, b, truncation=True, max_length=512)
+                      ids = enc["input_ids"]
+                      types = enc.get("token_type_ids", [0] * len(ids))
+                      f.write("%d\t%s\t%s\t%s\t%s\n" % (
+                          1 if lower else 0,
+                          base64.b64encode(a.encode("utf-8")).decode("ascii"),
+                          base64.b64encode(b.encode("utf-8")).decode("ascii"),
+                          ",".join(map(str, ids)),
+                          ",".join(map(str, types)),
+                      ))
+          print("expected tokenizer cases written")
+          PY
+          mkdir -p training/tokcheck
+          javac -d training/tokcheck \
+            android/app/src/main/java/com/qingyu/ime/WordPieceTokenizer.java \
+            training/TokenizerCheck.java
+          java -cp training/tokcheck com.qingyu.ime.TokenizerCheck \
+            android/app/src/main/assets/bert_vocab.txt training/tokenizer_expected.tsv
+
+      - name: Smoke real default reranker (CPU)
+        run: |
+          python training/train_reranker.py \
+            --train training/smoke_rr/train.jsonl \
+            --val training/smoke_rr/val.jsonl \
+            --output-dir training/smoke_rr_real \
+            --model hfl/chinese-lert-small \
+            --epochs 1 --batch-size 2 --max-length 128 \
+            --max-train-samples 4 --export-onnx
+          python training/check_onnx.py training/smoke_rr_real/reranker.onnx
