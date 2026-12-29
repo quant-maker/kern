@@ -11,6 +11,8 @@
 .bootstrap/native-build.log
 .bootstrap/create_repo.sh
 .bootstrap/askpass.sh
+.bootstrap/*.sh
+.bootstrap/*.whl
 .bootstrap/gh_*.sh
 .bootstrap/releases.json
 .bootstrap/wsl_git_push.sh

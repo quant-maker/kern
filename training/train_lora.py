@@ -28,6 +28,7 @@ import argparse
 import gc
 import inspect
 import json
+import math
 import os
 import random
 
@@ -182,6 +183,9 @@ def main():
     sig = inspect.signature(TrainingArguments.__init__).parameters
     eval_kw = "eval_strategy" if "eval_strategy" in sig else "evaluation_strategy"
     has_val = len(val_feats) > 0
+    # Transformers 5 removed warmup_ratio; warmup_steps works in both 4.x and 5.x.
+    steps_per_epoch = math.ceil(len(train_feats) / float(args.batch_size * args.grad_accum))
+    warmup_steps = max(1, int(steps_per_epoch * args.epochs * 0.03))
     training_kwargs = dict(
         output_dir=args.output_dir,
         num_train_epochs=args.epochs,
@@ -190,7 +194,7 @@ def main():
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         weight_decay=0.001,
-        warmup_ratio=0.03,
+        warmup_steps=warmup_steps,
         lr_scheduler_type="cosine",
         logging_steps=5,
         save_strategy="epoch",

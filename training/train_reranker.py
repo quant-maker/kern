@@ -22,6 +22,7 @@ A ~30M alternative is uer/chinese_roberta_L-6_H-512 (check its license first).
 import argparse
 import inspect
 import json
+import math
 import os
 import random
 
@@ -127,6 +128,9 @@ def main():
     sig = inspect.signature(TrainingArguments.__init__).parameters
     eval_kw = "eval_strategy" if "eval_strategy" in sig else "evaluation_strategy"
     has_val = val_ds is not None
+    # Transformers 5 removed warmup_ratio; warmup_steps works in both 4.x and 5.x.
+    steps_per_epoch = math.ceil(len(train_records) / float(args.batch_size))
+    warmup_steps = max(1, int(steps_per_epoch * args.epochs * 0.1))
     training_kwargs = dict(
         output_dir=args.output_dir,
         num_train_epochs=args.epochs,
@@ -134,7 +138,7 @@ def main():
         per_device_eval_batch_size=args.batch_size,
         learning_rate=args.lr,
         weight_decay=0.01,
-        warmup_ratio=0.1,
+        warmup_steps=warmup_steps,
         logging_steps=20,
         save_strategy="epoch",
         save_total_limit=2,
