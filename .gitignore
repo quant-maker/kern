@@ -26,6 +26,8 @@ training/sample_sft/
 training/reranker-out/
 training/lora-out/
 training/tokcheck/
+training/onnxcheck/
+training/onnxruntime.jar
 training/tokenizer_expected.tsv
 training/smoke_*/
 training/__pycache__/

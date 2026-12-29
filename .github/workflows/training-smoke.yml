@@ -131,3 +131,17 @@ jobs:
             --epochs 1 --batch-size 2 --max-length 128 \
             --max-train-samples 4 --export-onnx
           python training/check_onnx.py training/smoke_rr_real/reranker.onnx
+
+      - name: Java ONNX Runtime inference check
+        run: |
+          curl -fsSL -o training/onnxruntime.jar \
+            "https://maven.aliyun.com/repository/public/com/microsoft/onnxruntime/onnxruntime/1.23.2/onnxruntime-1.23.2.jar" \
+            || curl -fsSL -o training/onnxruntime.jar \
+            "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.23.2/onnxruntime-1.23.2.jar"
+          mkdir -p training/onnxcheck
+          javac -cp training/onnxruntime.jar -d training/onnxcheck \
+            android/app/src/main/java/com/qingyu/ime/WordPieceTokenizer.java \
+            training/OnnxJavaCheck.java
+          java -cp "training/onnxruntime.jar:training/onnxcheck" com.qingyu.ime.OnnxJavaCheck \
+            training/smoke_rr_real/reranker.onnx \
+            android/app/src/main/assets/bert_vocab.txt
