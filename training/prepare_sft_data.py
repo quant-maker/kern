@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build QLoRA-ready ChatML samples from 轻语 `generations` data.
+"""Build QLoRA-ready ChatML samples from Kern `generations` data.
 
 Why generations (not examples): the App asks Qwen3 for THREE candidate lines at
 inference. A generation row already has the user's chosen/edited reply plus

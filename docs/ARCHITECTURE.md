@@ -15,13 +15,13 @@
 ## 模块
 
 ```
-┌────────────────────────── 轻语 App 进程 ──────────────────────────┐
+┌────────────────────────── Kern App 进程 ──────────────────────────┐
 │                                                                    │
 │  ImeService (InputMethodService)                                   │
 │   ├─ KeyboardView       自绘 40 键；拼音/英文/符号/数字            │
 │   ├─ PinyinEngine       assets/pinyin_dict.bin，精确拼音词典（gzip）│
 │   ├─ 候选条 / AI 候选条 点选插入、换一批                          │
-│   └─ ReplyEngine ──JNI── llama.cpp (libqingyu_llama.so)            │
+│   └─ ReplyEngine ──JNI── llama.cpp (libkern_llama.so)            │
 │          ▲                    │                                     │
 │          │                    └─ GGUF (Qwen3-4B/1.7B Q4_K_M)       │
 │          │                                                          │
@@ -110,8 +110,8 @@
   - 没选就换一批、切输入框或改发别的内容，记为 `outcome=ignored`；
   - 密码框/隐私框不会记录。
 - 设置页可分别导出：
-  - `qingyu_training_*.jsonl`：`{"app":...,"context":[{"mine":false,"text":...}],"reply":...,"accepted":true,"ts":...}`，用于 SFT/LoRA；
-  - `qingyu_generations_*.jsonl`：`{"app":...,"context":[...],"candidates":["...","...","..."],"selected":0,"final":"...","outcome":"selected","ts":...}`，用于重排器/DPO（chosen = final 或 selected，rejected = 其他候选）。
+  - `kern_training_*.jsonl`：`{"app":...,"context":[{"mine":false,"text":...}],"reply":...,"accepted":true,"ts":...}`，用于 SFT/LoRA；
+  - `kern_generations_*.jsonl`：`{"app":...,"context":[...],"candidates":["...","...","..."],"selected":0,"final":"...","outcome":"selected","ts":...}`，用于重排器/DPO（chosen = final 或 selected，rejected = 其他候选）。
 
 电脑端（现在/规划）：
 
@@ -120,7 +120,7 @@
 - **QLoRA（已提供脚本）**：`training/prepare_sft_data.py` 从 `generations` 生成“3 行候选”目标（选中的回复第一行 + 另外两条候选），prompt 与 App 的 ChatML/3 行指令一致，可选 `--examples` 复现 App 的 RAG 风格段；`training/train_lora.py` 做 4-bit QLoRA，输出 PEFT adapter，`--merge` 可合并为 fp16 模型，之后用 llama.cpp 转换器转 GGUF。`examples` 只用于 RAG/重排器，不做单条回复的 SFT，避免训练和推理格式不一致。
 - **手机导入**：模型管理已支持导入 GGUF；后续再加上 llama.cpp LoRA adapter 加载（`llama_adapter_lora_init`），这样只需推送几十 MB 的 adapter。训练脚本与用法见 `training/README.md`。
 
-为什么要混合：4B 模型在手机上做反向传播/优化器状态完全不可行；但“哪条回复被采纳/被改写/被忽略”是极强的偏好信号，可以在采样侧（检索示例、温度、提示词）即时使用，也可以攒够数据后做离线 LoRA 或训练重排器。当前 App 只覆盖通过轻语键盘发送的消息；使用语音/系统键盘发出的消息只能通过无障碍快照间接看到，后续可以补从快照里抽取“我”的消息来扩大语料。
+为什么要混合：4B 模型在手机上做反向传播/优化器状态完全不可行；但“哪条回复被采纳/被改写/被忽略”是极强的偏好信号，可以在采样侧（检索示例、温度、提示词）即时使用，也可以攒够数据后做离线 LoRA 或训练重排器。当前 App 只覆盖通过Kern键盘发送的消息；使用语音/系统键盘发出的消息只能通过无障碍快照间接看到，后续可以补从快照里抽取“我”的消息来扩大语料。
 
 ### 6. 模型
 

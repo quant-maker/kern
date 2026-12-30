@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -9,8 +9,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class App {
-    public static final String PREFS = "qingyu";
-    public static final String TAG = "Qingyu";
+    public static final String PREFS = "kern";
+    public static final String TAG = "Kern";
 
     private static final Map<String, String> LABELS = new HashMap<>();
     static {

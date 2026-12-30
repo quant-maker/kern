@@ -8,4 +8,4 @@
     android:description="@string/accessibility_desc"
     android:notificationTimeout="400"
     android:packageNames="com.tencent.mm,com.tencent.mobileqq,com.xingin.xhs,com.ss.android.ugc.aweme,com.ss.android.lark,cn.soulapp.android"
-    android:settingsActivity="com.qingyu.ime.SettingsActivity" />
+    android:settingsActivity="com.kern.app.SettingsActivity" />

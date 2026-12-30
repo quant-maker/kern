@@ -1,9 +1,9 @@
-package com.qingyu.ime;
+package com.kern.app;
 
-/** JNI bridge to llama.cpp (libqingyu_llama.so). */
+/** JNI bridge to llama.cpp (libkern_llama.so). */
 public final class LlamaBridge {
     static {
-        System.loadLibrary("qingyu_llama");
+        System.loadLibrary("kern_llama");
     }
 
     public interface TokenCallback {

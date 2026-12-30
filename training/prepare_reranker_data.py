@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Convert 轻语's `qingyu_generations_*.jsonl` into pairwise reranker data.
+"""Convert Kern's `kern_generations_*.jsonl` into pairwise reranker data.
 
 A generation row contains:
   context: [{"mine": bool, "text": str}, ...]

@@ -116,9 +116,9 @@ jobs:
           PY
           mkdir -p training/tokcheck
           javac -d training/tokcheck \
-            android/app/src/main/java/com/qingyu/ime/WordPieceTokenizer.java \
+            android/app/src/main/java/com/kern/app/WordPieceTokenizer.java \
             training/TokenizerCheck.java
-          java -cp training/tokcheck com.qingyu.ime.TokenizerCheck \
+          java -cp training/tokcheck com.kern.app.TokenizerCheck \
             android/app/src/main/assets/bert_vocab.txt training/tokenizer_expected.tsv
 
       - name: Smoke real default reranker (CPU)
@@ -140,8 +140,8 @@ jobs:
             "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.23.2/onnxruntime-1.23.2.jar"
           mkdir -p training/onnxcheck
           javac -cp training/onnxruntime.jar -d training/onnxcheck \
-            android/app/src/main/java/com/qingyu/ime/WordPieceTokenizer.java \
+            android/app/src/main/java/com/kern/app/WordPieceTokenizer.java \
             training/OnnxJavaCheck.java
-          java -cp "training/onnxruntime.jar:training/onnxcheck" com.qingyu.ime.OnnxJavaCheck \
+          java -cp "training/onnxruntime.jar:training/onnxcheck" com.kern.app.OnnxJavaCheck \
             training/smoke_rr_real/reranker.onnx \
             android/app/src/main/assets/bert_vocab.txt

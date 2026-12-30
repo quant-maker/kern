@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -16,16 +16,16 @@ import java.security.SecureRandom;
 import java.util.Locale;
 
 /**
- * Foreground service that exposes Qingyu's existing llama.cpp session as a
+ * Foreground service that exposes Kern's existing llama.cpp session as a
  * loopback OpenAI-compatible API for Moss (or other local clients).
  */
 public class LocalApiService extends Service {
-    private static final String TAG = "QingyuApiService";
-    private static final String CHANNEL_ID = "qingyu_local_api";
+    private static final String TAG = "KernApiService";
+    private static final String CHANNEL_ID = "kern_local_api";
     private static final int NOTIFICATION_ID = 18080;
     private static final int DEFAULT_PORT = 18080;
 
-    public static final String ACTION_STOP = "com.qingyu.ime.ACTION_STOP_LOCAL_API";
+    public static final String ACTION_STOP = "com.kern.app.ACTION_STOP_LOCAL_API";
 
     private static volatile boolean running;
     private static volatile String lastError;
@@ -48,7 +48,7 @@ public class LocalApiService extends Service {
 
     public static String apiModelId(Context c) {
         String id = ModelManager.defaultModelId(c);
-        return id == null || id.isEmpty() ? "qingyu" : id;
+        return id == null || id.isEmpty() ? "kern" : id;
     }
 
     public static String ensureKey(Context c) {
@@ -140,8 +140,8 @@ public class LocalApiService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
-                "轻语本地 API", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("轻语作为本地引擎给 Moss 调用时的常驻通知");
+                "Kern本地 API", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("Kern作为本地引擎给 Moss 调用时的常驻通知");
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -157,14 +157,14 @@ public class LocalApiService extends Service {
         PendingIntent stopPI = PendingIntent.getService(this, 2, stop, flags);
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_qingyu)
-                .setContentTitle("轻语本地 API 正在运行")
+                .setSmallIcon(R.drawable.ic_stat_kern)
+                .setContentTitle("Kern本地 API 正在运行")
                 .setContentText("127.0.0.1:" + port(this) + " · 点击打开设置")
                 .setContentIntent(content)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE);
         b.addAction(new Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_stat_qingyu), "停止", stopPI).build());
+                Icon.createWithResource(this, R.drawable.ic_stat_kern), "停止", stopPI).build());
         return b.build();
     }
 }

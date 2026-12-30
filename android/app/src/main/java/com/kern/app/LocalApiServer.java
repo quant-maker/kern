@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.Context;
 import android.util.Log;
@@ -30,13 +30,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Local OpenAI-compatible endpoint owned by Qingyu.
+ * Local OpenAI-compatible endpoint owned by Kern.
  *
  * <p>It is deliberately bound to loopback only. The same llama context used by
  * the IME is reused, so there is no second GGUF or llama.cpp runtime.</p>
  */
 public final class LocalApiServer {
-    private static final String TAG = "QingyuApi";
+    private static final String TAG = "KernApi";
     private static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
     private static final int MAX_LINE_BYTES = 16 * 1024;
 
@@ -75,7 +75,7 @@ public final class LocalApiServer {
             public void run() {
                 acceptLoop();
             }
-        }, "qingyu-api-accept");
+        }, "kern-api-accept");
         acceptThread.start();
     }
 
@@ -148,7 +148,7 @@ public final class LocalApiServer {
             if ("/health".equals(path)) {
                 JSONObject health = new JSONObject();
                 health.put("ok", true);
-                health.put("service", "qingyu-local-api");
+                health.put("service", "kern-local-api");
                 health.put("model", ModelManager.defaultModelId(ctx));
                 writeJson(out, 200, health);
                 return;
@@ -182,7 +182,7 @@ public final class LocalApiServer {
             m.put("id", id);
             m.put("object", "model");
             m.put("created", 0);
-            m.put("owned_by", "qingyu");
+            m.put("owned_by", "kern");
             data.put(m);
         }
         root.put("data", data);
@@ -230,7 +230,7 @@ public final class LocalApiServer {
         float temp = (float) Math.max(0.0, Math.min(2.0, tempValue));
         boolean stream = body.optBoolean("stream", false);
 
-        String modelId = id == null ? "qingyu" : id;
+        String modelId = id == null ? "kern" : id;
         String completionId = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "");
         long created = System.currentTimeMillis() / 1000L;
 

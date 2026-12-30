@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.Context;
 import android.util.Log;
@@ -31,7 +31,7 @@ import ai.onnxruntime.OrtSession;
  * fails, rank() returns the original candidates, so the base IME keeps working.
  */
 public final class Reranker {
-    private static final String TAG = "QingyuRerank";
+    private static final String TAG = "KernRerank";
     public static final String FILE_NAME = "reranker.onnx";
     public static final String PREF_ENABLED = "reranker_enabled";
     public static final String PREF_LOWERCASE = "reranker_lowercase";

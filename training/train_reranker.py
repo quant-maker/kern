@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Train a small Chinese encoder to rerank 轻语 reply candidates.
+"""Train a small Chinese encoder to rerank Kern reply candidates.
 
 Input: the pair JSONL produced by prepare_reranker_data.py:
   {"context": "...", "candidate": "...", "label": 1|0, ...}
 
 Run on Colab (T4 is enough for a 15M-30M encoder):
 
-  !git clone https://github.com/quant-maker/qingyu-ime.git
-  %cd qingyu-ime
+  !git clone https://github.com/quant-maker/kern.git
+  %cd kern
   !pip install -r training/requirements.txt
   !python training/train_reranker.py \
-      --train /content/drive/MyDrive/qingyu/data/train.jsonl \
-      --val   /content/drive/MyDrive/qingyu/data/val.jsonl \
-      --output-dir /content/drive/MyDrive/qingyu/reranker \
+      --train /content/drive/MyDrive/kern/data/train.jsonl \
+      --val   /content/drive/MyDrive/kern/data/val.jsonl \
+      --output-dir /content/drive/MyDrive/kern/reranker \
       --model hfl/chinese-lert-small --export-onnx
 
 Default model: hfl/chinese-lert-small (~15M, Apache-2.0).

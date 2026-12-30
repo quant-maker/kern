@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -172,7 +172,7 @@ public final class ModelManager {
                 try { dm.remove(old); } catch (Throwable ignored) {}
             }
             android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(android.net.Uri.parse(m.url));
-            req.setTitle("轻语 · " + m.name);
+            req.setTitle("Kern · " + m.name);
             req.setDescription(m.sizeMb + " MB · 下载完成后在设置里点「使用」");
             req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalFilesDir(c, Environment.DIRECTORY_DOWNLOADS, "models/" + m.fileName);

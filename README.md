@@ -1,12 +1,14 @@
-# 轻语 · 本地 LLM 输入法
+# Kern · 本地 AI
 
-<p align="center"><img src="docs/logo.svg" alt="轻语：本地 AI 输入法" width="420"></p>
+<p align="center"><img src="docs/logo.svg" alt="Kern：本地 AI" width="420"></p>
 
-在 Android（OPPO Find X10 / arm64）上运行的本地 AI 输入法：用真输入法的方式接管键盘，读取当前聊天窗口，用手机上的 Qwen3 生成 3 条“像我”的回复，点选即插入输入框。聊天内容、输入和生成全部在手机本地完成。
+一个从本地 AI 输入法开始、正在变成可被其他 App 调用的本地 LLM 引擎。当前 Android 版本用真输入法的方式接管键盘，读取当前聊天窗口，用手机上的 Qwen3 生成 3 条“像我”的回复，点选即插入输入框；聊天内容、输入和生成全部在手机本地完成。
 
-> APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Qingyu-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
+> 0.4.0 起包名改为 `com.kern.app`，旧版不兼容覆盖升级；请先卸载旧版再安装 Kern，本地模型需重新下载，API Key 会重新生成。
 
-## 现在能做什么（0.3.0）
+> APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Kern-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
+
+## 现在能做什么（0.4.0）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -19,19 +21,19 @@
 - 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
 - **可选候选重排**：导入 `reranker.onnx` 后，3 条 AI 候选会先经过 30M 级 ONNX 重排器打分再排序（不导入则保持原顺序）
 - 密码框/隐私输入框自动禁用 AI 生成和记录
-- **本地 API（给 Moss）**：轻语作为本地推理引擎，设置里可启动本机 OpenAI 兼容 API（默认 `http://127.0.0.1:18080/v1`，随机 API Key），Moss 直接填 Base URL/Key/Model 调用；模型和 llama.cpp 仍只留在轻语
+- **本地 API（给 Moss）**：Kern作为本地推理引擎，设置里可启动本机 OpenAI 兼容 API（默认 `http://127.0.0.1:18080/v1`，随机 API Key），Moss 直接填 Base URL/Key/Model 调用；模型和 llama.cpp 仍只留在Kern
 - 一键清除全部本地数据：模型、`reranker.onnx`、聊天快照/样本/候选组、全部设置；不会删除你导出的 JSONL 或手动导入的原始文件
 
 ## 安装与首次设置
 
-1. 从 Releases 下载最新 `Qingyu-vX.Y.Z.apk` 安装（需要允许该来源安装）。
-2. 打开「轻语」：
-   - ① 点“输入法设置”→ 启用“轻语输入法”
-   - ② 点“选择输入法”→ 选“轻语”
-   - ③ 点“无障碍设置”→ 开启“轻语 · 读取聊天上下文”
-   - 如果 ③ 的开关是灰的 / 点不动：这是 Android 13+ 对侧载 APK 的限制，去 设置 → 应用 → 轻语 → 右上角 ⋮ → “允许受限制的设置”，再回来开启无障碍。
+1. 从 Releases 下载最新 `Kern-vX.Y.Z.apk` 安装（需要允许该来源安装）。
+2. 打开「Kern」：
+   - ① 点“输入法设置”→ 启用“Kern输入法”
+   - ② 点“选择输入法”→ 选“Kern”
+   - ③ 点“无障碍设置”→ 开启“Kern · 读取聊天上下文”
+   - 如果 ③ 的开关是灰的 / 点不动：这是 Android 13+ 对侧载 APK 的限制，去 设置 → 应用 → Kern → 右上角 ⋮ → “允许受限制的设置”，再回来开启无障碍。
 3. 在「本地模型」下载 **Qwen3-4B-Instruct-2507**（约 2.38GB；网络/内存吃紧选 1.7B），下载完成后点“使用”。
-4. 打开微信聊天 → 点输入框 → 切到轻语键盘。键盘上方会出现 AI 候选；点一条即插入，然后按你自己的发送键发送。
+4. 打开微信聊天 → 点输入框 → 切到Kern键盘。键盘上方会出现 AI 候选；点一条即插入，然后按你自己的发送键发送。
 
 没有读到聊天记录时，键盘会显示“无上下文”。这时长按复制对方消息，再点「✨ AI 回复」，会以剪贴板内容作为上下文生成。
 
@@ -39,15 +41,15 @@
 
 Moss 不重复存 Qwen3-4B，也不重复带 llama.cpp：
 
-1. 轻语 → 设置 → **本地 API（给 Moss）** → 「启动本地 API」；
+1. Kern → 设置 → **本地 API（给 Moss）** → 「启动本地 API」；
 2. 点「复制配置」，得到当前 Base URL、API Key、Model；
-3. Moss 里新增一个 OpenAI 兼容 API 配置：Base URL 填 `http://127.0.0.1:18080/v1`，API Key 填轻语显示的 Key，Model 填显示值；
+3. Moss 里新增一个 OpenAI 兼容 API 配置：Base URL 填 `http://127.0.0.1:18080/v1`，API Key 填Kern显示的 Key，Model 填显示值；
 4. Moss 仍需允许访问 `127.0.0.1` 的明文 HTTP（如果它默认拦截 HTTP，需要在 Moss 的 Android 网络配置里放行 localhost）；
 5. 服务是前台服务，会显示常驻通知；可在通知或设置里停止。
 
-接口实现：`GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 和非流式）。支持 `Authorization: Bearer <key>`，绑定 `127.0.0.1`，不对局域网开放。轻语自己的 AI 候选仍直接调用同一个 `ReplyEngine`；Moss 请求也复用同一份模型和 llama.cpp，但两边同时生成时会出现“本地模型正忙”。
+接口实现：`GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 和非流式）。支持 `Authorization: Bearer <key>`，绑定 `127.0.0.1`，不对局域网开放。Kern自己的 AI 候选仍直接调用同一个 `ReplyEngine`；Moss 请求也复用同一份模型和 llama.cpp，但两边同时生成时会出现“本地模型正忙”。
 
-**边界**：轻语只提供输入法和 LLM；Moss 的 ASR、TTS、超分仍留在 Moss。Moss 侧应移除 Qwen3-0.6B-MNN 和 MNN 本地聊天，改调用本 API；语音/超分模型不迁移。
+**边界**：Kern只提供输入法和 LLM；Moss 的 ASR、TTS、超分仍留在 Moss。Moss 侧应移除 Qwen3-0.6B-MNN 和 MNN 本地聊天，改调用本 API；语音/超分模型不迁移。
 
 ## 模型与速度说明
 
@@ -70,7 +72,7 @@ App 内置 BERT 中文词表（21128 词，Chinese-LERT/UER/MiniRBT 共用同一
 
 - 只有下载模型和本地 API 监听时会用到网络权限；本地 API 只绑定 `127.0.0.1`。
 - 聊天文本、输入文本、生成结果、学习样本都在本机。
-- 无障碍服务在配置里**限定了 6 个包名**，并且只有在轻语键盘处于该 App 的输入框时才抓取当前窗口。
+- 无障碍服务在配置里**限定了 6 个包名**，并且只有在Kern键盘处于该 App 的输入框时才抓取当前窗口。
 - 密码框、隐私输入框（`IME_FLAG_NO_PERSONALIZED_LEARNING`）会跳过 AI。
 - 不自动发送任何消息。
 
@@ -78,7 +80,7 @@ App 内置 BERT 中文词表（21128 词，Chinese-LERT/UER/MiniRBT 共用同一
 
 ```
 android/                         Android 工程（Java，无 AndroidX/Compose 依赖）
-  app/src/main/java/com/qingyu/ime/
+  app/src/main/java/com/kern/app/
     ImeService.java              键盘服务、AI 候选、输入法交互
     KeyboardView.java            自绘键盘
     PinyinEngine.java            拼音词典引擎（assets/pinyin_dict.bin，gzip）
@@ -105,13 +107,13 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 ## 自己构建
 
-本项目不需要本地 Android 环境。push 到 `main` 或手动触发 `Android APK` workflow 只会构建 artifact，不会发 Release；打 `vX.Y.Z` tag 才会发布对应版本，资产名为 `Qingyu-vX.Y.Z.apk`。workflow 会安装 JDK 17 / Android SDK 34 / NDK r27c / CMake 3.22.1，用 Gradle 8.7 构建。
+本项目不需要本地 Android 环境。push 到 `main` 或手动触发 `Android APK` workflow 只会构建 artifact，不会发 Release；打 `vX.Y.Z` tag 才会发布对应版本，资产名为 `Kern-vX.Y.Z.apk`。workflow 会安装 JDK 17 / Android SDK 34 / NDK r27c / CMake 3.22.1，用 Gradle 8.7 构建。
 
 当前 APK 使用开发签名。以后如果换成正式签名，需要重装一次（Android 不允许不同签名覆盖安装）。
 
 ## 版本与发布
 
-- 版本号遵循 SemVer：`versionName` 形如 `0.3.0`，Git tag 为 `v0.3.0`，APK 资产为 `Qingyu-v0.3.0.apk`。
+- 版本号遵循 SemVer：`versionName` 形如 `0.4.0`，Git tag 为 `v0.4.0`，APK 资产为 `Kern-v0.4.0.apk`。
 - 发版前同步修改：`android/app/build.gradle` 的 `versionName`/`versionCode`、设置页版本号、本文件、[CHANGELOG.md](CHANGELOG.md)。
 - `main` 的 push / 手动触发只构建 artifact；推送 `vX.Y.Z` tag 才会创建对应 Release。
 - workflow 会校验 tag（去掉 `v`）必须等于 `versionName`，避免发错版本。
@@ -122,8 +124,8 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 设置页有两个导出：
 
-- `qingyu_training_*.jsonl`：`context + reply` 的 SFT 样本，用于 LoRA；
-- `qingyu_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome` 的候选组，用于 30M 重排器（chosen/rejected）或 DPO。
+- `kern_training_*.jsonl`：`context + reply` 的 SFT 样本，用于 LoRA；
+- `kern_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome` 的候选组，用于 30M 重排器（chosen/rejected）或 DPO。
 
 训练脚本、Colab 用法和数据格式见 [training/README.md](training/README.md)。30M 重排器和 QLoRA 两条路线的数据准备/训练脚本都已提供；QLoRA 采用 `generations` 的 3 行目标，与 App 的 prompt 对齐。数据→训练→合并→ONNX 的 CPU smoke test 已跑通（tiny 模型）；真实 Qwen3/30M 训练和 GGUF 转换仍需在 Colab 用小子集验证。
 

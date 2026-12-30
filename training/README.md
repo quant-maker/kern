@@ -2,10 +2,10 @@
 
 App 已经能把两类数据导出成 JSONL：
 
-- **样本** `qingyu_training_*.jsonl`：`context + reply`，适合做 SFT / LoRA；
-- **候选组** `qingyu_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome`，适合训练 30M 重排器或 DPO。
+- **样本** `kern_training_*.jsonl`：`context + reply`，适合做 SFT / LoRA；
+- **候选组** `kern_generations_*.jsonl`：`context + candidates[3] + selected + final + outcome`，适合训练 30M 重排器或 DPO。
 
-导出位置：手机「轻语」设置 → 持续学习 → **导出样本** / **导出候选组**。
+导出位置：手机「Kern」设置 → 持续学习 → **导出样本** / **导出候选组**。
 
 > 这些文件包含真实聊天内容。上传到 Colab/Drive 前请先脱敏（手机号、地址、人名、账号等）。训练脚本本身不联网上传数据；联网只发生在你手动上传文件和下载模型时。
 
@@ -15,7 +15,7 @@ App 已经能把两类数据导出成 JSONL：
 
 ```bash
 python training/prepare_reranker_data.py \
-  --input /path/to/qingyu_generations_*.jsonl \
+  --input /path/to/kern_generations_*.jsonl \
   --out-dir training/data \
   --val-ratio 0.1 --split time
 ```
@@ -31,14 +31,14 @@ python training/prepare_reranker_data.py \
 Colab 上训练（Free T4 足够）：
 
 ```bash
-!git clone https://github.com/quant-maker/qingyu-ime.git
-%cd qingyu-ime
+!git clone https://github.com/quant-maker/kern.git
+%cd kern
 !pip install -r training/requirements.txt
 
 !python training/train_reranker.py \
-  --train /content/drive/MyDrive/qingyu/data/train.jsonl \
-  --val   /content/drive/MyDrive/qingyu/data/val.jsonl \
-  --output-dir /content/drive/MyDrive/qingyu/reranker \
+  --train /content/drive/MyDrive/kern/data/train.jsonl \
+  --val   /content/drive/MyDrive/kern/data/val.jsonl \
+  --output-dir /content/drive/MyDrive/kern/reranker \
   --model hfl/chinese-lert-small \
   --export-onnx
 ```
@@ -52,7 +52,7 @@ Colab 上训练（Free T4 足够）：
 - `pytorch_model.bin` / `config.json` / tokenizer 文件：以后继续训练或导出；
 - `reranker.onnx`：输入 `input_ids`、`attention_mask`；BERT 系模型（Chinese-LERT / MiniRBT / UER）还会多一个 `token_type_ids`（context=0，candidate=1），手机端 tokenizer 要按同样分段给出。输出 `logits`，排序分数用 `logits[:, 1] - logits[:, 0]`（正样本概率 > 0.5 当且仅当该差 > 0；只排序时用 `logits[:, 1]` 也等价）。
 
-**手机端导入**：轻语设置 → 候选重排 → 导入 `reranker.onnx` → 启用。App 内置 BERT 中文词表（与 Chinese-LERT/UER/MiniRBT 相同）；Chinese-LERT 分词小写默认开，UER 需要关闭“分词时小写”。重排器可随时关闭；关闭/加载失败时 App 保持原来的候选顺序。手机会用 ONNX Runtime Android（1.23.2）执行它。
+**手机端导入**：Kern设置 → 候选重排 → 导入 `reranker.onnx` → 启用。App 内置 BERT 中文词表（与 Chinese-LERT/UER/MiniRBT 相同）；Chinese-LERT 分词小写默认开，UER 需要关闭“分词时小写”。重排器可随时关闭；关闭/加载失败时 App 保持原来的候选顺序。手机会用 ONNX Runtime Android（1.23.2）执行它。
 
 ## 路线 B：QLoRA（已提供数据整理 + 训练脚本）
 
@@ -62,8 +62,8 @@ Colab 上训练（Free T4 足够）：
 
 ```bash
 python training/prepare_sft_data.py \
-  --input   /path/to/qingyu_generations_*.jsonl \
-  --examples /path/to/qingyu_training_*.jsonl \
+  --input   /path/to/kern_generations_*.jsonl \
+  --examples /path/to/kern_training_*.jsonl \
   --out-dir training/sft_data \
   --val-ratio 0.1 --split time \
   --no-think
@@ -77,15 +77,15 @@ python training/prepare_sft_data.py \
 Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守）：
 
 ```bash
-!git clone https://github.com/quant-maker/qingyu-ime.git
-%cd qingyu-ime
+!git clone https://github.com/quant-maker/kern.git
+%cd kern
 !pip install -r training/requirements.txt
 
 !python training/train_lora.py \
-  --train /content/drive/MyDrive/qingyu/sft/train.jsonl \
-  --val   /content/drive/MyDrive/qingyu/sft/val.jsonl \
+  --train /content/drive/MyDrive/kern/sft/train.jsonl \
+  --val   /content/drive/MyDrive/kern/sft/val.jsonl \
   --model Qwen/Qwen3-1.7B \
-  --output-dir /content/drive/MyDrive/qingyu/lora-1.7b
+  --output-dir /content/drive/MyDrive/kern/lora-1.7b
 ```
 
 - 默认 4-bit NF4 QLoRA：LoRA r=16、alpha=32、lr 2e-4、2 epochs、batch 1 + grad accum 8、max_length 2048、T4 用 fp16；1.7B 较稳，4B 需要更保守或换大显存。
@@ -96,12 +96,12 @@ Colab 训练（Free T4 推荐 Qwen3-1.7B；4B 也可以但 batch/seq 要保守�
 !git clone https://github.com/ggml-org/llama.cpp
 %cd llama.cpp
 !pip install -r requirements.txt
-!python convert_hf_to_gguf.py /content/drive/MyDrive/qingyu/lora-1.7b/merged \
+!python convert_hf_to_gguf.py /content/drive/MyDrive/kern/lora-1.7b/merged \
   --outtype q4_k_m \
-  --outfile /content/drive/MyDrive/qingyu/qingyu-1.7b-q4.gguf
+  --outfile /content/drive/MyDrive/kern/kern-1.7b-q4.gguf
 ```
 
-然后把 GGUF 导回手机：轻语设置 → 本地模型 → 导入 GGUF → 使用。训练/合并/ONNX 导出流程已通过仓库里的 CPU smoke test（`Training smoke (CPU)`，tiny Qwen2.5 / tiny BERT）；真实 Qwen3-1.7B QLoRA、30M 重排器与 GGUF 转换仍需在 Colab 用小子集实跑验证。
+然后把 GGUF 导回手机：Kern设置 → 本地模型 → 导入 GGUF → 使用。训练/合并/ONNX 导出流程已通过仓库里的 CPU smoke test（`Training smoke (CPU)`，tiny Qwen2.5 / tiny BERT）；真实 Qwen3-1.7B QLoRA、30M 重排器与 GGUF 转换仍需在 Colab 用小子集实跑验证。
 
 > 说明：App 当前推理 prompt 会带“我过去的回复风格”段（如果 DB 里有相似样本）。要用 LoRA 模型得到最一致的推理条件，导出时记得把 `--examples` 也提供给 `prepare_sft_data.py`；否则训练时没有该段，推理时多了该段。
 

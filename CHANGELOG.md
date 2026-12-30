@@ -1,18 +1,25 @@
 # 更新记录
 
-遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Qingyu-vX.Y.Z.apk` 是对应 APK。
+遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Kern-vX.Y.Z.apk` 是对应 APK。
+
+## 0.4.0 — 2026-12-30
+
+- 品牌与代码全量改名为 **Kern**：`applicationId`/`namespace` → `com.kern.app`，Java 包、JNI、资源、日志、DB、偏好、导出文件名全部去旧名。
+- 新 logo：深色底 + K monogram + 酸绿色节点；Android adaptive icon 和通知图标同步替换。
+- 版本化资产改为 `Kern-vX.Y.Z.apk`，邮件/Release 标题同步改为 Kern；GitHub 仓库改名为 `kern`。
+- 0.4.0 是全新包名，旧版数据/模型不迁移；旧版需卸载后重装，4B 模型重新下载，API Key 重新生成。
 
 ## 0.3.0 — 2026-12-30
 
-- 轻语新增本机 OpenAI 兼容 LLM API（仅 `127.0.0.1`）：`GET /v1/models`、`POST /v1/chat/completions`，支持 SSE 流式和非流式。
+- Kern新增本机 OpenAI 兼容 LLM API（仅 `127.0.0.1`）：`GET /v1/models`、`POST /v1/chat/completions`，支持 SSE 流式和非流式。
 - 前台服务 + 设置页「本地 API（给 Moss）」：启动/停止、自动生成的 API Key、复制 Base URL/Key/Model 配置。
-- 模型和 llama.cpp 仍只在轻语中，使用当前选中的 Qwen3-4B/1.7B GGUF；Moss 只做 API 客户端，不需要再带 Qwen3-0.6B-MNN 或 MNN。
-- 轻语不接管 ASR/TTS/超分；这些仍留在 Moss。
+- 模型和 llama.cpp 仍只在Kern中，使用当前选中的 Qwen3-4B/1.7B GGUF；Moss 只做 API 客户端，不需要再带 Qwen3-0.6B-MNN 或 MNN。
+- Kern不接管 ASR/TTS/超分；这些仍留在 Moss。
 
 ## 0.2.0 — 2026-12-30
 
-- 新增轻语 logo 与 Android adaptive icon（靛紫渐变 + 白色对话气泡 + 三点 + 金色星火）。
-- 发布改用语义化版本：tag `vX.Y.Z` 才创建 Release，资产名 `Qingyu-vX.Y.Z.apk`；不再使用 `build-N` 和 `app-debug.apk`。
+- 新增Kern logo 与 Android adaptive icon（靛紫渐变 + 白色对话气泡 + 三点 + 金色星火）。
+- 发布改用语义化版本：tag `vX.Y.Z` 才创建 Release，资产名 `Kern-vX.Y.Z.apk`；不再使用 `build-N` 和 `app-debug.apk`。
 - `versionName`、`versionCode`、README、设置页版本号和本文件同步维护。
 
 ## 0.1.4 — 2026-12-30
@@ -35,7 +42,7 @@
 
 ## 0.1.1 — 2026-12-29
 
-- 记录每次生成的 3 条候选（selected / edited / ignored）作为候选组，支持导出 `qingyu_generations_*.jsonl`。
+- 记录每次生成的 3 条候选（selected / edited / ignored）作为候选组，支持导出 `kern_generations_*.jsonl`。
 - 候选组可用于训练 30M 重排器或后续 DPO。
 
 ## 0.1.0 — 2026-12-28

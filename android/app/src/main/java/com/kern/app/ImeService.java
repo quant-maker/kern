@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -26,7 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ImeService extends InputMethodService implements KeyboardView.Listener {
-    private static final String TAG = "QingyuIme";
+    private static final String TAG = "KernIme";
     private static volatile ImeService INSTANCE;
 
     private ChatStore store;
@@ -552,7 +552,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             fromClipboard = !msgs.isEmpty();
         }
         if (msgs.isEmpty()) {
-            if (userTriggered) showAiStatus("没读到聊天记录：在「轻语」里开启无障碍，或先复制聊天记录");
+            if (userTriggered) showAiStatus("没读到聊天记录：在「Kern」里开启无障碍，或先复制聊天记录");
             return;
         }
         if (fromClipboard) toast("已用剪贴板内容作为上下文");

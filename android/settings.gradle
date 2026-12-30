@@ -13,5 +13,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "QingyuIME"
+rootProject.name = "Kern"
 include ':app'

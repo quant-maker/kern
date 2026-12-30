@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.ContentValues;
 import android.content.Context;
@@ -21,7 +21,7 @@ import java.util.Set;
  * was chosen) used for retrieval, offline LoRA and a future preference/rank model.
  */
 public final class ChatStore {
-    private static final String TAG = "QingyuStore";
+    private static final String TAG = "KernStore";
 
     public static final class Msg {
         public final boolean mine;
@@ -358,7 +358,7 @@ public final class ChatStore {
 
     private static final class Helper extends SQLiteOpenHelper {
         Helper(Context c) {
-            super(c, "qingyu.db", null, 2);
+            super(c, "kern.db", null, 2);
         }
 
         @Override

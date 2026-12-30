@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (for example v0.3.0)
+        description: Release tag (for example v0.4.0)
         required: true
-        default: v0.3.0
+        default: v0.4.0
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
         run: |
           set -e
           TAG="${{ inputs.tag }}"
-          ASSET="Qingyu-${TAG}.apk"
+          ASSET="Kern-${TAG}.apk"
           gh release download "$TAG" --pattern "$ASSET" --dir .
           ls -lh "$ASSET"
 
@@ -36,4 +36,4 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.tag }}
         run: |
-          python3 scripts/send_apk_email.py "Qingyu-${{ inputs.tag }}.apk" "轻语 ${{ inputs.tag }} APK"
+          python3 scripts/send_apk_email.py "Kern-${{ inputs.tag }}.apk" "Kern ${{ inputs.tag }} APK"

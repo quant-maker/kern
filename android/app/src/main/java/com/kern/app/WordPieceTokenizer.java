@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import java.io.BufferedReader;
 import java.io.IOException;

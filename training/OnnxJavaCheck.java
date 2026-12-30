@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OnnxValue;

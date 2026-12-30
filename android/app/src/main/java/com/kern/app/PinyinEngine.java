@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.content.Context;
 import android.util.Log;
@@ -17,7 +17,7 @@ import java.util.zip.GZIPInputStream;
  * sorted by pinyin then frequency; queries are exact lookups (binary search).
  */
 public final class PinyinEngine {
-    private static final String TAG = "QingyuPinyin";
+    private static final String TAG = "KernPinyin";
 
     public static final class Word {
         public final String word;
@@ -58,7 +58,7 @@ public final class PinyinEngine {
                     if (onReady != null) onReady.run();
                 }
             }
-        }, "qingyu-pinyin");
+        }, "kern-pinyin");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         t.start();
     }

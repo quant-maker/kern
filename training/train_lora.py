@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""QLoRA SFT for 轻语.
+"""QLoRA SFT for Kern.
 
 Input: `training/sft_data/train.jsonl` + `val.jsonl` produced by
 `prepare_sft_data.py`. Each row has `prompt` (ChatML ending in the assistant
@@ -8,14 +8,14 @@ header) and `target` (3 candidate lines, the chosen reply first).
 
 Colab (Free T4; Qwen3-1.7B recommended, 4B is possible but tight):
 
-  !git clone https://github.com/quant-maker/qingyu-ime.git
-  %cd qingyu-ime
+  !git clone https://github.com/quant-maker/kern.git
+  %cd kern
   !pip install -r training/requirements.txt
   !python training/train_lora.py \
-      --train /content/drive/MyDrive/qingyu/sft/train.jsonl \
-      --val   /content/drive/MyDrive/qingyu/sft/val.jsonl \
+      --train /content/drive/MyDrive/kern/sft/train.jsonl \
+      --val   /content/drive/MyDrive/kern/sft/val.jsonl \
       --model Qwen/Qwen3-1.7B \
-      --output-dir /content/drive/MyDrive/qingyu/lora-1.7b
+      --output-dir /content/drive/MyDrive/kern/lora-1.7b
 
 For Qwen3-1.7B add `--no-think` to prepare_sft_data (it appends /no_think).
 Qwen3-4B-Instruct-2507 does not need /no_think.

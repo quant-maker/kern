@@ -11,7 +11,7 @@
 
 #include "llama.h"
 
-#define LOG_TAG "QingyuLlama"
+#define LOG_TAG "KernLlama"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -118,7 +118,7 @@ bool emit_token(JNIEnv * env, jobject callback, jmethodID onToken, const std::st
 } // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_qingyu_ime_LlamaBridge_nativeInit(JNIEnv * env, jclass, jstring modelPath, jint nCtx, jint nThreads) {
+Java_com_kern_app_LlamaBridge_nativeInit(JNIEnv * env, jclass, jstring modelPath, jint nCtx, jint nThreads) {
     ensure_backend();
     if (modelPath == nullptr) return 0;
     const char * path = env->GetStringUTFChars(modelPath, nullptr);
@@ -162,7 +162,7 @@ Java_com_qingyu_ime_LlamaBridge_nativeInit(JNIEnv * env, jclass, jstring modelPa
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_qingyu_ime_LlamaBridge_nativeFree(JNIEnv *, jclass, jlong handle) {
+Java_com_kern_app_LlamaBridge_nativeFree(JNIEnv *, jclass, jlong handle) {
     Session * s = reinterpret_cast<Session *>(handle);
     if (s == nullptr) return;
     if (s->ctx != nullptr) llama_free(s->ctx);
@@ -171,13 +171,13 @@ Java_com_qingyu_ime_LlamaBridge_nativeFree(JNIEnv *, jclass, jlong handle) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_qingyu_ime_LlamaBridge_nativeCancel(JNIEnv *, jclass, jlong handle) {
+Java_com_kern_app_LlamaBridge_nativeCancel(JNIEnv *, jclass, jlong handle) {
     Session * s = reinterpret_cast<Session *>(handle);
     if (s != nullptr) s->cancel.store(true);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_qingyu_ime_LlamaBridge_nativeGenerate(JNIEnv * env, jclass, jlong handle,
+Java_com_kern_app_LlamaBridge_nativeGenerate(JNIEnv * env, jclass, jlong handle,
                                               jstring promptStr, jint maxTokens,
                                               jfloat temp, jfloat topP, jint topK,
                                               jfloat repeatPenalty, jint seed, jobject callback) {

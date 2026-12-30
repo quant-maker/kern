@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,7 +17,7 @@ public final class ReplyEngine {
     private final ExecutorService executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "qingyu-llm");
+            Thread t = new Thread(r, "kern-llm");
             t.setPriority(Thread.NORM_PRIORITY);
             return t;
         }

@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

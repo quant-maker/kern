@@ -55,7 +55,7 @@ jobs:
             exit 1
           fi
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release/Qingyu-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/Kern-v${VERSION}.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ls -lh release
 
@@ -72,8 +72,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Qingyu-v${{ steps.version.outputs.version }}
-          path: release/Qingyu-v${{ steps.version.outputs.version }}.apk
+          name: Kern-v${{ steps.version.outputs.version }}
+          path: release/Kern-v${{ steps.version.outputs.version }}.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -82,10 +82,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: 轻语 ${{ github.ref_name }}
+          name: Kern ${{ github.ref_name }}
           body: |
             版本化发布，详见仓库中的 CHANGELOG.md。
-          files: release/Qingyu-v${{ steps.version.outputs.version }}.apk
+          files: release/Kern-v${{ steps.version.outputs.version }}.apk
           generate_release_notes: false
           prerelease: false
 
@@ -102,5 +102,5 @@ jobs:
             exit 0
           fi
           python3 scripts/send_apk_email.py \
-            "release/Qingyu-v${{ steps.version.outputs.version }}.apk" \
-            "轻语 ${{ github.ref_name }} APK"
+            "release/Kern-v${{ steps.version.outputs.version }}.apk" \
+            "Kern ${{ github.ref_name }} APK"

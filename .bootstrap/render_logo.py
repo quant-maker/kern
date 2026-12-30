@@ -4,12 +4,21 @@ import os
 SS = 2
 OUT_DIR = 'docs'
 
+BG1 = (12, 17, 24)
+BG2 = (32, 42, 56)
+WHITE = (244, 247, 251, 255)
+LIME = (200, 255, 77, 255)
+
+K_PATH = [(32, 29), (45, 29), (45, 51), (67, 29), (82, 29), (54, 55),
+          (82, 82), (67, 82), (45, 62), (45, 82), (32, 82)]
+NODE = [(73, 21), (81, 21), (81, 29), (73, 29)]
+
 
 def lerp(a, b, t):
     return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
 
 
-def gradient_image(size, c1=(124, 108, 255), c2=(79, 70, 229)):
+def gradient_image(size, c1=BG1, c2=BG2):
     img = Image.new('RGB', (size, size))
     px = img.load()
     for y in range(size):
@@ -27,7 +36,6 @@ def rounded_mask(size, radius):
 
 
 def draw_icon(base, ox, oy, size):
-    """Draw the icon shapes inside the box (ox, oy, size) on base, supersampled."""
     sc = size * SS
     grad = gradient_image(sc)
     grad.putalpha(rounded_mask(sc, int(round(sc * 26 / 108))))
@@ -39,17 +47,8 @@ def draw_icon(base, ox, oy, size):
     def P(x, y):
         return (int(round((ox * SS) + x * k)), int(round((oy * SS) + y * k)))
 
-    # white bubble body and tail
-    d.rounded_rectangle((P(26, 34), P(82, 74)), radius=12 * k, fill=(255, 255, 255, 255))
-    d.polygon([P(36, 86), P(40, 74), P(52, 74)], fill=(255, 255, 255, 255))
-    # conversation dots
-    for cx in (44, 54, 64):
-        r = 4 * k
-        x, y = P(cx, 54)
-        d.ellipse((x - r, y - r, x + r, y + r), fill=(91, 91, 214, 255))
-    # spark
-    d.polygon([P(77, 21), P(79, 25), P(84, 27), P(79, 29), P(77, 33),
-               P(75, 29), P(70, 27), P(75, 25)], fill=(255, 209, 102, 255))
+    d.polygon([P(x, y) for x, y in K_PATH], fill=WHITE)
+    d.polygon([P(x, y) for x, y in NODE], fill=LIME)
 
 
 def make_icon(out_path, size=512):
@@ -64,10 +63,13 @@ def make_lockup(out_path='docs/logo.png'):
     img = Image.new('RGBA', (W * SS, H * SS), (0, 0, 0, 0))
     draw_icon(img, 28, 30, 180)
     d = ImageDraw.Draw(img)
-    font_brand = ImageFont.truetype(r'C:\Windows\Fonts\msyhbd.ttc', 92 * SS)
-    font_sub = ImageFont.truetype(r'C:\Windows\Fonts\msyh.ttc', 26 * SS)
-    d.text((250 * SS, 132 * SS), '轻语', font=font_brand, fill=(23, 26, 43, 255), anchor='ls')
-    d.text((254 * SS, 178 * SS), '本地 AI 输入法', font=font_sub, fill=(107, 114, 128, 255), anchor='ls')
+    brand_font = r'C:\Windows\Fonts\bahnschrift.ttf'
+    if not os.path.exists(brand_font):
+        brand_font = r'C:\Windows\Fonts\segoeuib.ttf'
+    font_brand = ImageFont.truetype(brand_font, 92 * SS)
+    font_sub = ImageFont.truetype(brand_font, 26 * SS)
+    d.text((250 * SS, 132 * SS), 'Kern', font=font_brand, fill=(23, 26, 43, 255), anchor='ls')
+    d.text((254 * SS, 178 * SS), 'LOCAL AI', font=font_sub, fill=(107, 114, 128, 255), anchor='ls')
     img = img.resize((W, H), Image.LANCZOS)
     img.save(out_path)
 

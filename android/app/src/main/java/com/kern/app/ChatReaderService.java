@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * one of the supported chat apps) and stores the latest visible conversation.
  */
 public class ChatReaderService extends AccessibilityService {
-    private static final String TAG = "QingyuA11y";
+    private static final String TAG = "KernA11y";
 
     private static volatile ChatReaderService instance;
 
@@ -271,7 +271,7 @@ public class ChatReaderService extends AccessibilityService {
             if (am == null || !am.isEnabled()) return false;
             List<AccessibilityServiceInfo> list = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
             for (AccessibilityServiceInfo info : list) {
-                if (info.getId() != null && info.getId().startsWith("com.qingyu.ime/")) return true;
+                if (info.getId() != null && info.getId().startsWith("com.kern.app/")) return true;
             }
         } catch (Throwable ignored) {
         }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send a versioned Qingyu APK through NetEase SMTP (SSL).
+"""Send a versioned Kern APK through NetEase SMTP (SSL).
 
 Environment:
   SMTP_USER   sender mailbox (xianqiu_li@163.com)
@@ -20,7 +20,7 @@ def main() -> int:
         print("usage: send_apk_email.py <apk> [subject]", file=sys.stderr)
         return 2
     apk = sys.argv[1]
-    subject = sys.argv[2] if len(sys.argv) > 2 else "轻语 APK 已构建"
+    subject = sys.argv[2] if len(sys.argv) > 2 else "Kern APK 已构建"
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_PASS", "")
     recipient = os.environ.get("MAIL_TO", "").strip()
@@ -49,7 +49,7 @@ def main() -> int:
     body = [f"附件是 {filename}（{size / 1024 / 1024:.2f} MB）。"]
     if release_url:
         body.append(f"Release: {release_url}")
-    body.append("这是轻语版本发布流程自动发送的邮件。")
+    body.append("这是Kern版本发布流程自动发送的邮件。")
     msg.set_content("\n".join(body))
     with open(apk, "rb") as f:
         msg.add_attachment(f.read(), maintype="application",

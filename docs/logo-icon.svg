@@ -1,14 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108" role="img" aria-label="轻语图标">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108" role="img" aria-label="Kern 图标">
   <defs>
-    <linearGradient id="qingyu-icon-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7C6CFF"/>
-      <stop offset="1" stop-color="#4F46E5"/>
+    <linearGradient id="kern-icon-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C1118"/>
+      <stop offset="1" stop-color="#202A38"/>
     </linearGradient>
   </defs>
-  <rect width="108" height="108" rx="26" fill="url(#qingyu-icon-bg)"/>
-  <path fill="#FFFFFF" d="M38,34H70A12,12 0 0 1 82,46V62A12,12 0 0 1 70,74H52L36,86L40,74H38A12,12 0 0 1 26,62V46A12,12 0 0 1 38,34Z"/>
-  <circle cx="44" cy="54" r="4" fill="#5B5BD6"/>
-  <circle cx="54" cy="54" r="4" fill="#5B5BD6"/>
-  <circle cx="64" cy="54" r="4" fill="#5B5BD6"/>
-  <path fill="#FFD166" d="M77,21L79,25L84,27L79,29L77,33L75,29L70,27L75,25Z"/>
+  <rect width="108" height="108" rx="26" fill="url(#kern-icon-bg)"/>
+  <path fill="#F4F7FB" d="M32,29H45V51L67,29H82L54,55L82,82H67L45,62V82H32Z"/>
+  <path fill="#C8FF4D" d="M73,21H81V29H73Z"/>
 </svg>

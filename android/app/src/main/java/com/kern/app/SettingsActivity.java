@@ -1,4 +1,4 @@
-package com.qingyu.ime;
+package com.kern.app;
 
 import android.Manifest;
 import android.app.Activity;
@@ -117,9 +117,9 @@ public class SettingsActivity extends Activity {
     }
 
     private void buildHeader() {
-        TextView title = tv("轻语", 30, TEXT, true);
+        TextView title = tv("Kern", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.3.0 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 AI · 0.4.0 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -159,7 +159,7 @@ public class SettingsActivity extends Activity {
             }
         });
 
-        TextView tip = tv("用法：打开微信/小红书/抖音/飞书/Soul 的聊天窗口 → 调出轻语键盘 → 键盘上方会自动出现 AI 候选，点一条即插入输入框。\n" +
+        TextView tip = tv("用法：打开微信/小红书/抖音/飞书/Soul 的聊天窗口 → 调出Kern键盘 → 键盘上方会自动出现 AI 候选，点一条即插入输入框。\n" +
                 "如果自动读取不生效，先长按复制对方的消息，再点键盘上的「✨ AI 回复」。", 13, MUTED, false);
         tip.setLineSpacing(dp(3), 1f);
         tip.setPadding(0, dp(10), 0, dp(2));
@@ -261,7 +261,7 @@ public class SettingsActivity extends Activity {
         tvLocalApi.setTextIsSelectable(true);
         card.addView(tvLocalApi);
 
-        TextView note = tv("轻语提供本机 LLM（Qwen3）：在 Moss 里新增一个 OpenAI 兼容 API，Base URL、API Key、Model 填上面的值即可。只监听 127.0.0.1，不对局域网开放。Moss 的 ASR/TTS/超分仍由 Moss 自己处理。服务启动后会常驻通知；停止服务后 Moss 的本地 LLM 会断开。", 12, MUTED, false);
+        TextView note = tv("Kern提供本机 LLM（Qwen3）：在 Moss 里新增一个 OpenAI 兼容 API，Base URL、API Key、Model 填上面的值即可。只监听 127.0.0.1，不对局域网开放。Moss 的 ASR/TTS/超分仍由 Moss 自己处理。服务启动后会常驻通知；停止服务后 Moss 的本地 LLM 会断开。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(8));
         card.addView(note);
@@ -386,7 +386,7 @@ public class SettingsActivity extends Activity {
             public void run() {
                 try {
                     ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(ClipData.newPlainText("轻语诊断", buildDiag()));
+                    cm.setPrimaryClip(ClipData.newPlainText("Kern诊断", buildDiag()));
                     toast("诊断信息已复制");
                 } catch (Throwable e) {
                     toast("复制失败");
@@ -398,7 +398,7 @@ public class SettingsActivity extends Activity {
 
     private void buildFooter() {
         TextView footer = tv("隐私：只有下载模型时会联网；聊天内容、输入内容和生成的候选都在本机处理。\n" +
-                "无障碍服务只读取上面列出的 6 个聊天 App 的当前窗口文字，并在你使用轻语键盘时读取。\n" +
+                "无障碍服务只读取上面列出的 6 个聊天 App 的当前窗口文字，并在你使用Kern键盘时读取。\n" +
                 "本版本由 GitHub Actions 构建。", 12, MUTED, false);
         footer.setLineSpacing(dp(2), 1f);
         footer.setPadding(dp(2), dp(6), dp(2), 0);
@@ -467,13 +467,13 @@ public class SettingsActivity extends Activity {
         boolean selected = false;
         try {
             String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
-            imeOn = enabled != null && enabled.contains("com.qingyu.ime");
+            imeOn = enabled != null && enabled.contains("com.kern.app");
             String def = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
-            selected = def != null && def.startsWith("com.qingyu.ime");
+            selected = def != null && def.startsWith("com.kern.app");
         } catch (Throwable ignored) {
         }
         tvIme.setText(imeOn ? "① 输入法已启用" : "① 输入法未启用");
-        tvPicker.setText(selected ? "② 轻语已是当前输入法" : "② 当前不是轻语，需要在任意输入框里切换");
+        tvPicker.setText(selected ? "② Kern已是当前输入法" : "② 当前不是Kern，需要在任意输入框里切换");
         tvA11y.setText(ChatReaderService.isEnabled(this)
                 ? "③ 无障碍已开启，会自动读取聊天" : "③ 无障碍未开启，读不到聊天历史");
 
@@ -574,7 +574,7 @@ public class SettingsActivity extends Activity {
                 + "\nModel: " + LocalApiService.apiModelId(this);
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Qingyu Local API", text));
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Kern Local API", text));
             toast("本地 API 配置已复制");
         } catch (Throwable e) {
             toast("复制失败: " + e.getMessage());
@@ -884,7 +884,7 @@ public class SettingsActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/json");
-            String name = "qingyu_training_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
+            String name = "kern_training_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
             i.putExtra(Intent.EXTRA_TITLE, name);
             startActivityForResult(i, REQ_EXPORT);
         } catch (Throwable e) {
@@ -897,7 +897,7 @@ public class SettingsActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/json");
-            String name = "qingyu_generations_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
+            String name = "kern_generations_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
             i.putExtra(Intent.EXTRA_TITLE, name);
             startActivityForResult(i, REQ_EXPORT_GEN);
         } catch (Throwable e) {
