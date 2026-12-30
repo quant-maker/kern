@@ -559,7 +559,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         final String contextJson = ChatStore.snapshotJson(msgs);
         List<ChatStore.Example> examples = store.similarExamples(activeApp, contextJson, 3, 80);
         boolean thinking = ModelManager.isThinking(id);
-        final String prompt = PromptBuilder.build(msgs, examples, thinking);
+        final String prompt = PromptBuilder.build(msgs, examples, thinking,
+                ReplyStyle.current(this),
+                App.prefs(this).getString(ReplyStyle.PREF_INSTRUCTION, ""),
+                App.prefs(this).getString(ReplyStyle.PREF_EXAMPLES, ""));
         if (prompt == null) {
             if (userTriggered) showAiStatus("上下文为空");
             return;

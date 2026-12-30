@@ -17,11 +17,27 @@ public final class PromptBuilder {
             "- 一次给出 3 条候选回复，每条占一行，不要编号、不要解释、不要引号。\n" +
             "- 语气自然、口语化、简短，像真人发消息，通常 30 字以内。\n" +
             "- 紧扣对方最后一条消息，结合上下文；可以回应、追问或表达情绪。\n" +
-            "- 参考“我过去的回复风格”，但不要照抄。\n" +
+            "- 保持平等、像有自己生活的普通朋友；不要默认讨好、奉承、卑微或过度热情。\n" +
+            "- 不要主动叫“宝贝/宝宝/亲爱的”，不要强行暧昧、表白、认错或黏人；除非聊天记录或我的示例明确是这种关系。\n" +
+            "- 可以拒绝、反问或表达不同意见；不必每条都顺着对方；普通聊天不要主动升级关系。\n" +
+            "- 参考“我过去的回复风格”，但不要照抄；如果过去的风格与上面的平等原则冲突，以上面为准。\n" +
             "- 不确定的事实不要编造。";
 
     public static String build(List<ChatStore.Msg> msgs, List<ChatStore.Example> examples, boolean thinking) {
+        return build(msgs, examples, thinking, ReplyStyle.DEFAULT, "", "");
+    }
+
+    public static String build(List<ChatStore.Msg> msgs, List<ChatStore.Example> examples, boolean thinking,
+                               String styleId, String styleInstruction, String styleExamples) {
         if (msgs == null || msgs.isEmpty()) return null;
+
+        styleInstruction = styleInstruction == null ? "" : styleInstruction.trim();
+        styleExamples = styleExamples == null ? "" : styleExamples.trim();
+        if (styleInstruction.length() > 250) styleInstruction = styleInstruction.substring(0, 250);
+        if (styleExamples.length() > 600) styleExamples = styleExamples.substring(0, 600);
+        boolean hasExtra = !styleInstruction.isEmpty() || !styleExamples.isEmpty();
+        int convBudget = hasExtra ? 1200 : 1600;
+        int ragBudget = hasExtra ? 250 : 500;
 
         StringBuilder conv = new StringBuilder();
         int added = 0;
@@ -29,7 +45,7 @@ public final class PromptBuilder {
             ChatStore.Msg m = msgs.get(i);
             if (m.text == null || m.text.trim().isEmpty()) continue;
             String line = (m.mine ? "我" : "对方") + "：" + clip(m.text.trim(), 180) + "\n";
-            if (conv.length() + line.length() > 1600) break;
+            if (conv.length() + line.length() > convBudget) break;
             conv.insert(0, line);
             added++;
         }
@@ -43,17 +59,22 @@ public final class PromptBuilder {
                 String ctx = lastMessages(e.contextJson);
                 if (ctx.isEmpty()) continue;
                 String line = "对话：" + ctx + "\n我：" + clip(e.reply, 120) + "\n";
-                if (ex.length() + line.length() > 500) break;
+                if (ex.length() + line.length() > ragBudget) break;
                 ex.append(line);
                 used++;
             }
         }
 
+        String preset = ReplyStyle.instruction(styleId);
         StringBuilder p = new StringBuilder();
-        p.append("<|im_start|>system\n").append(SYSTEM).append("<|im_end|>\n");
+        p.append("<|im_start|>system\n").append(SYSTEM);
+        if (!preset.isEmpty()) p.append("\n当前风格：").append(preset);
+        if (!styleInstruction.isEmpty()) p.append("\n我的额外要求：").append(styleInstruction);
+        p.append("<|im_end|>\n");
         p.append("<|im_start|>user\n");
         p.append("【聊天记录】\n").append(conv);
         if (ex.length() > 0) p.append("\n【我过去的回复风格】\n").append(ex);
+        if (!styleExamples.isEmpty()) p.append("\n【我希望你参考的回复示例】\n").append(styleExamples);
         p.append("\n请直接输出我现在可以发送的 3 条回复，每行一条：");
         if (thinking) p.append("\n/no_think");
         p.append("<|im_end|>\n<|im_start|>assistant\n");

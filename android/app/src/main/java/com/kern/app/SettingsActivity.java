@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -26,6 +27,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -60,7 +62,8 @@ public class SettingsActivity extends Activity {
     private LinearLayout root;
     private LinearLayout modelContainer;
     private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
-            tvApiBase, tvApiKey, tvApiModel;
+            tvApiBase, tvApiKey, tvApiModel, tvStyle;
+    private EditText styleInstructionEdit, styleExamplesEdit;
     private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
@@ -90,6 +93,7 @@ public class SettingsActivity extends Activity {
         buildSetup();
         buildModels();
         buildReranker();
+        buildReplyStyle();
         buildLocalApi();
         buildLearning();
         buildStorage();
@@ -252,6 +256,108 @@ public class SettingsActivity extends Activity {
             }
         });
         card.addView(row);
+    }
+
+    private void buildReplyStyle() {
+        LinearLayout card = card("回复风格");
+        tvStyle = tv("", 13, TEXT, false);
+        tvStyle.setPadding(0, dp(4), 0, dp(6));
+        card.addView(tvStyle);
+
+        for (int rowIndex = 0; rowIndex < 2; rowIndex++) {
+            LinearLayout presetRow = new LinearLayout(this);
+            presetRow.setGravity(Gravity.START);
+            for (int j = 0; j < 3; j++) {
+                final int index = rowIndex * 3 + j;
+                if (index >= ReplyStyle.IDS.length) break;
+                addChip(presetRow, ReplyStyle.NAMES[index], new Runnable() {
+                    @Override
+                    public void run() {
+                        setReplyPreset(ReplyStyle.IDS[index]);
+                    }
+                });
+            }
+            card.addView(presetRow);
+        }
+
+        TextView instructionLabel = tv("我的风格要求（可选，直接写给模型）", 12, MUTED, false);
+        instructionLabel.setPadding(0, dp(8), 0, dp(2));
+        card.addView(instructionLabel);
+
+        styleInstructionEdit = new EditText(this);
+        styleInstructionEdit.setTextSize(13);
+        styleInstructionEdit.setTextColor(TEXT);
+        styleInstructionEdit.setHintTextColor(MUTED);
+        styleInstructionEdit.setHint("例如：别叫我宝贝；不要总顺着对方；可以拒绝；少用感叹号");
+        styleInstructionEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        styleInstructionEdit.setSingleLine(false);
+        styleInstructionEdit.setMinLines(2);
+        styleInstructionEdit.setMaxLines(4);
+        styleInstructionEdit.setPadding(dp(8), dp(6), dp(8), dp(6));
+        styleInstructionEdit.setText(App.prefs(this).getString(ReplyStyle.PREF_INSTRUCTION, ""));
+        card.addView(styleInstructionEdit);
+
+        TextView examplesLabel = tv("示例（可选，每行一条，如：对方：在干嘛 / 我：刚忙完）", 12, MUTED, false);
+        examplesLabel.setPadding(0, dp(8), 0, dp(2));
+        card.addView(examplesLabel);
+
+        styleExamplesEdit = new EditText(this);
+        styleExamplesEdit.setTextSize(13);
+        styleExamplesEdit.setTextColor(TEXT);
+        styleExamplesEdit.setHintTextColor(MUTED);
+        styleExamplesEdit.setHint("对方：在干嘛\n我：刚忙完，怎么了\n对方：晚上出来吗\n我：看情况，我先把手头弄完");
+        styleExamplesEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        styleExamplesEdit.setSingleLine(false);
+        styleExamplesEdit.setMinLines(4);
+        styleExamplesEdit.setMaxLines(8);
+        styleExamplesEdit.setPadding(dp(8), dp(6), dp(8), dp(6));
+        styleExamplesEdit.setText(App.prefs(this).getString(ReplyStyle.PREF_EXAMPLES, ""));
+        card.addView(styleExamplesEdit);
+
+        TextView note = tv("默认是“自然平等”，不会刻意讨好。风格要求和示例只用于每次生成的 prompt，不会立刻修改模型权重；真正的 LoRA 仍需导出样本后在电脑上训练。示例会优先于自动检索的历史回复风格。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, dp(8), 0, dp(6));
+        card.addView(note);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "保存风格", new Runnable() {
+            @Override
+            public void run() {
+                saveReplyStyle();
+            }
+        });
+        card.addView(row);
+    }
+
+    private void refreshReplyStyle() {
+        if (tvStyle == null) return;
+        String id = ReplyStyle.current(this);
+        String instruction = App.prefs(this).getString(ReplyStyle.PREF_INSTRUCTION, "");
+        String examples = App.prefs(this).getString(ReplyStyle.PREF_EXAMPLES, "");
+        StringBuilder sb = new StringBuilder();
+        sb.append("当前风格: ").append(ReplyStyle.label(id));
+        if (instruction != null && !instruction.trim().isEmpty()) sb.append(" · 已写风格要求");
+        if (examples != null && !examples.trim().isEmpty()) sb.append(" · 已填示例");
+        tvStyle.setText(sb);
+    }
+
+    private void setReplyPreset(String id) {
+        App.prefs(this).edit().putString(ReplyStyle.PREF, id).apply();
+        refreshReplyStyle();
+        toast("风格: " + ReplyStyle.label(id));
+    }
+
+    private void saveReplyStyle() {
+        if (styleInstructionEdit == null || styleExamplesEdit == null) return;
+        String instruction = styleInstructionEdit.getText().toString().trim();
+        String examples = styleExamplesEdit.getText().toString().trim();
+        App.prefs(this).edit()
+                .putString(ReplyStyle.PREF_INSTRUCTION, instruction)
+                .putString(ReplyStyle.PREF_EXAMPLES, examples)
+                .apply();
+        refreshReplyStyle();
+        toast("回复风格已保存");
     }
 
     private void buildLocalApi() {
@@ -512,6 +618,7 @@ public class SettingsActivity extends Activity {
 
         renderModels();
         refreshRerank();
+        refreshReplyStyle();
         refreshLocalApi();
         refreshStorage();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
