@@ -365,7 +365,7 @@ public class SettingsActivity extends Activity {
     private void buildSendSettings() {
         LinearLayout card = card("发送");
         sendOnCandidateCheck = new CheckBox(this);
-        sendOnCandidateCheck.setText("点 AI 候选后直接发送");
+        sendOnCandidateCheck.setText("轻点 AI 候选直接发送（长按编辑）");
         sendOnCandidateCheck.setTextSize(14);
         sendOnCandidateCheck.setTextColor(TEXT);
         sendOnCandidateCheck.setPadding(0, dp(4), 0, dp(4));
@@ -378,7 +378,7 @@ public class SettingsActivity extends Activity {
         });
         card.addView(sendOnCandidateCheck);
 
-        TextView note = tv("开启后，点候选会插入并立即请求发送；微信即使把输入框声明为 DONE，也会尝试显式 IME_ACTION_SEND。某个 App 不接受时只插入文本并提示。关闭后点候选只插入，可再按键盘「发送」或原 App 的发送按钮。", 12, MUTED, false);
+        TextView note = tv("轻点候选会插入并立即请求发送；长按候选始终只插入供编辑，不自动发送。你编辑后或重新输入的最终发送文本会作为 RAG 风格样本。微信即使把输入框声明为 DONE，也会尝试显式 IME_ACTION_SEND；某个 App 不接受时只插入文本并提示。关闭本开关后，轻点候选也只插入，可再按键盘「发送」或原 App 的发送按钮。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(6));
         card.addView(note);

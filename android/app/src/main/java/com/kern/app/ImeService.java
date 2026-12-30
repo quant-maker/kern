@@ -951,7 +951,14 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    insertAi(s, index);
+                    insertAi(s, index, true);
+                }
+            });
+            tv.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View view) {
+                    insertAi(s, index, false);
+                    return true;
                 }
             });
             aiBar.addView(tv);
@@ -969,10 +976,16 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             }
         });
         aiBar.addView(again);
+        TextView hint = new TextView(this);
+        hint.setText(sendOnCandidate(this) ? "轻点发送 · 长按编辑" : "轻点插入 · 长按编辑");
+        hint.setTextSize(11);
+        hint.setTextColor(0xFF9AA1AF);
+        hint.setPadding(dp(8), dp(8), dp(4), dp(8));
+        aiBar.addView(hint);
         if (aiScroll != null) aiScroll.setVisibility(View.VISIBLE);
     }
 
-    private void insertAi(String text, int index) {
+    private void insertAi(String text, int index, boolean wantSend) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (composing.length() > 0) {
@@ -983,6 +996,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         }
         ic.commitText(text, 1);
         String inserted = currentInputText();
+        if (inserted.isEmpty()) inserted = text;
         lastInputText = inserted;
         lastAiInsertedText = inserted;
         if (pendingGenId >= 0) {
@@ -990,18 +1004,25 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             pendingSelectedIndex = index;
             pendingSelectedText = text;
         }
-        recordExample(text);
-        if (lastContextFromClipboard) {
-            ClipboardContext.appendMine(this, activeApp, text);
-            updateContextLabel();
-        }
         clearAiBar();
-        if (sendOnCandidate(this)) {
-            if (sendCurrentInput()) {
+        if (wantSend && sendOnCandidate(this)) {
+            boolean sent = sendCurrentInput();
+            if (sent) {
+                recordExample(inserted);
+                if (lastContextFromClipboard) {
+                    ClipboardContext.appendMine(this, activeApp, inserted);
+                    updateContextLabel();
+                }
                 toast("已请求发送");
             } else {
+                lastAiInsertedText = null;
                 toast("已插入；当前 App 不支持键盘发送，请点原 App 发送按钮");
             }
+        } else {
+            // Long-press (or send-on-tap disabled): insert for editing.
+            // Do not record the original candidate; the final sent text is
+            // captured as a style sample when the input box clears.
+            lastAiInsertedText = null;
         }
     }
 
