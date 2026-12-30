@@ -8,7 +8,7 @@
 
 > APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Kern-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
 
-## 现在能做什么（0.4.0）
+## 现在能做什么（0.4.1）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -42,12 +42,12 @@
 Moss 不重复存 Qwen3-4B，也不重复带 llama.cpp：
 
 1. Kern → 设置 → **本地 API（给 Moss）** → 「启动本地 API」；
-2. 点「复制配置」，得到当前 Base URL、API Key、Model；
-3. Moss 里新增一个 OpenAI 兼容 API 配置：Base URL 填 `http://127.0.0.1:18080/v1`，API Key 填Kern显示的 Key，Model 填显示值；
+2. 页面里 Base URL、API Key、Model 各占一行；每行右侧有独立的「复制」按钮，分别复制到 Moss 对应栏（不再使用合并的“复制配置”）；
+3. Moss 里新增一个 OpenAI 兼容 API 配置：Base URL 填 `http://127.0.0.1:18080/v1`，API Key 填 Kern 显示的 Key，Model 填显示值（也可以由 `GET /v1/models` 拉取）；
 4. Moss 仍需允许访问 `127.0.0.1` 的明文 HTTP（如果它默认拦截 HTTP，需要在 Moss 的 Android 网络配置里放行 localhost）；
 5. 服务是前台服务，会显示常驻通知；可在通知或设置里停止。
 
-接口实现：`GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 和非流式）。支持 `Authorization: Bearer <key>`，绑定 `127.0.0.1`，不对局域网开放。Kern自己的 AI 候选仍直接调用同一个 `ReplyEngine`；Moss 请求也复用同一份模型和 llama.cpp，但两边同时生成时会出现“本地模型正忙”。
+接口实现：`GET /v1/models`（复数，标准 OpenAI 路径）、`POST /v1/chat/completions`（流式 SSE 和非流式）。支持 `Authorization: Bearer <key>`，绑定 `127.0.0.1`，不对局域网开放。Kern 自己的 AI 候选仍直接调用同一个 `ReplyEngine`；Moss 请求也复用同一份模型和 llama.cpp，但两边同时生成时会出现“本地模型正忙”。
 
 **边界**：Kern只提供输入法和 LLM；Moss 的 ASR、TTS、超分仍留在 Moss。Moss 侧应移除 Qwen3-0.6B-MNN 和 MNN 本地聊天，改调用本 API；语音/超分模型不迁移。
 
@@ -113,7 +113,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 ## 版本与发布
 
-- 版本号遵循 SemVer：`versionName` 形如 `0.4.0`，Git tag 为 `v0.4.0`，APK 资产为 `Kern-v0.4.0.apk`。
+- 版本号遵循 SemVer：`versionName` 形如 `0.4.1`，Git tag 为 `v0.4.1`，APK 资产为 `Kern-v0.4.1.apk`。
 - 发版前同步修改：`android/app/build.gradle` 的 `versionName`/`versionCode`、设置页版本号、本文件、[CHANGELOG.md](CHANGELOG.md)。
 - `main` 的 push / 手动触发只构建 artifact；推送 `vX.Y.Z` tag 才会创建对应 Release。
 - workflow 会校验 tag（去掉 `v`）必须等于 `versionName`，避免发错版本。

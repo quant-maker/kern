@@ -2,6 +2,11 @@
 
 遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Kern-vX.Y.Z.apk` 是对应 APK。
 
+## 0.4.1 — 2026-12-30
+
+- 设置页本地 API 信息拆分为 Base URL、API Key、Model 三行，每行提供独立「复制」按钮；移除合并的「复制配置」。
+- 明确模型列表接口为标准 `GET /v1/models`（复数）；Base URL 仍为 `http://127.0.0.1:18080/v1`。
+
 ## 0.4.0 — 2026-12-30
 
 - 品牌与代码全量改名为 **Kern**：`applicationId`/`namespace` → `com.kern.app`，Java 包、JNI、资源、日志、DB、偏好、导出文件名全部去旧名。

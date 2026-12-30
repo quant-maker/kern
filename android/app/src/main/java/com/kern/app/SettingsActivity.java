@@ -59,7 +59,8 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout root;
     private LinearLayout modelContainer;
-    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi;
+    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
+            tvApiBase, tvApiKey, tvApiModel;
     private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
@@ -119,7 +120,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("Kern", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 AI · 0.4.0 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 AI · 0.4.1 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -256,24 +257,47 @@ public class SettingsActivity extends Activity {
     private void buildLocalApi() {
         LinearLayout card = card("本地 API（给 Moss）");
         tvLocalApi = tv("", 13, TEXT, false);
-        tvLocalApi.setTypeface(android.graphics.Typeface.MONOSPACE);
         tvLocalApi.setPadding(0, dp(4), 0, dp(4));
         tvLocalApi.setTextIsSelectable(true);
         card.addView(tvLocalApi);
 
-        TextView note = tv("Kern提供本机 LLM（Qwen3）：在 Moss 里新增一个 OpenAI 兼容 API，Base URL、API Key、Model 填上面的值即可。只监听 127.0.0.1，不对局域网开放。Moss 的 ASR/TTS/超分仍由 Moss 自己处理。服务启动后会常驻通知；停止服务后 Moss 的本地 LLM 会断开。", 12, MUTED, false);
+        tvApiBase = tv("", 13, TEXT, false);
+        tvApiBase.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tvApiBase.setTextIsSelectable(true);
+        addStatusRow(card, tvApiBase, "复制", new Runnable() {
+            @Override
+            public void run() {
+                copyLocalApiValue("Base URL", LocalApiService.baseUrl(SettingsActivity.this));
+            }
+        });
+
+        tvApiKey = tv("", 13, TEXT, false);
+        tvApiKey.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tvApiKey.setTextIsSelectable(true);
+        addStatusRow(card, tvApiKey, "复制", new Runnable() {
+            @Override
+            public void run() {
+                copyLocalApiValue("API Key", LocalApiService.ensureKey(SettingsActivity.this));
+            }
+        });
+
+        tvApiModel = tv("", 13, TEXT, false);
+        tvApiModel.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tvApiModel.setTextIsSelectable(true);
+        addStatusRow(card, tvApiModel, "复制", new Runnable() {
+            @Override
+            public void run() {
+                copyLocalApiValue("Model", LocalApiService.apiModelId(SettingsActivity.this));
+            }
+        });
+
+        TextView note = tv("`GET /v1/models`（复数，标准 OpenAI 路径）返回当前模型。在 Moss 里把 Base URL、API Key、Model 分别填入对应栏；Moss 的 ASR/TTS/超分仍由 Moss 自己处理。只监听 127.0.0.1，不对局域网开放。服务启动后会常驻通知；停止服务后 Moss 的本地 LLM 会断开。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
-        note.setPadding(0, 0, 0, dp(8));
+        note.setPadding(0, dp(4), 0, dp(8));
         card.addView(note);
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.END);
-        addChip(row, "复制配置", new Runnable() {
-            @Override
-            public void run() {
-                copyLocalApiConfig();
-            }
-        });
         addChip(row, "启动本地 API", new Runnable() {
             @Override
             public void run() {
@@ -524,17 +548,24 @@ public class SettingsActivity extends Activity {
         if (tvLocalApi == null) return;
         String id = ModelManager.defaultModelId(this);
         ModelManager.Model m = id.isEmpty() ? null : ModelManager.find(this, id);
-        String model = m == null ? "未选择" : m.name + "（" + id + "）";
         String key = LocalApiService.ensureKey(this);
         StringBuilder sb = new StringBuilder();
-        sb.append(LocalApiService.isRunning() ? "运行中" : "未启动").append('\n');
-        sb.append("Base URL: ").append(LocalApiService.baseUrl(this)).append('\n');
-        sb.append("API Key: ").append(key).append('\n');
-        sb.append("Model: ").append(LocalApiService.apiModelId(this)).append('\n');
-        sb.append("当前模型: ").append(model);
+        sb.append("状态: ").append(LocalApiService.isRunning() ? "运行中" : "未启动");
         String err = LocalApiService.lastError(this);
         if (err != null && !err.isEmpty()) sb.append('\n').append(err);
         tvLocalApi.setText(sb);
+        if (tvApiBase != null) {
+            tvApiBase.setText("Base URL: " + LocalApiService.baseUrl(this));
+        }
+        if (tvApiKey != null) {
+            tvApiKey.setText("API Key: " + key);
+        }
+        if (tvApiModel != null) {
+            String model = LocalApiService.apiModelId(this);
+            if (m != null) model += "（" + m.name + "）";
+            else model += "（当前未选择模型）";
+            tvApiModel.setText("Model: " + model);
+        }
     }
 
     private void startLocalApi() {
@@ -568,14 +599,11 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private void copyLocalApiConfig() {
-        String text = "Base URL: " + LocalApiService.baseUrl(this)
-                + "\nAPI Key: " + LocalApiService.ensureKey(this)
-                + "\nModel: " + LocalApiService.apiModelId(this);
+    private void copyLocalApiValue(String label, String value) {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Kern Local API", text));
-            toast("本地 API 配置已复制");
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Kern " + label, value));
+            toast(label + " 已复制");
         } catch (Throwable e) {
             toast("复制失败: " + e.getMessage());
         }
