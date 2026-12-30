@@ -481,7 +481,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         ic.setComposingText(composing.toString(), 1);
         candidates.clear();
         if (pinyin.isReady()) {
-            candidates.addAll(pinyin.query(composing.toString(), 24));
+            candidates.addAll(pinyin.query(composing.toString(), 16));
         }
         renderCandidates();
     }
