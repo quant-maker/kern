@@ -17,8 +17,13 @@ import java.util.List;
 public final class ClipboardContext {
     private static final String PREFIX = "clip_ctx_";
     private static final int MAX_MESSAGES = 30;
+    public static final String PREF_AUTO_MERGE = "clip_auto_merge";
 
     private ClipboardContext() {}
+
+    public static boolean isAutoMerge(Context c) {
+        return App.prefs(c).getBoolean(PREF_AUTO_MERGE, false);
+    }
 
     public static List<ChatStore.Msg> load(Context c, String app) {
         ArrayList<ChatStore.Msg> out = new ArrayList<>();

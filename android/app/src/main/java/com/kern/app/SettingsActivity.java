@@ -64,7 +64,7 @@ public class SettingsActivity extends Activity {
     private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
             tvApiBase, tvApiKey, tvApiModel, tvStyle, tvClipCtx;
     private EditText styleInstructionEdit, styleExamplesEdit;
-    private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
+    private CheckBox autoCheck, rerankCheck, rerankLowerCheck, clipAutoCheck;
     private ExecutorService io;
     private Handler main;
     private final Runnable refreshTask = new Runnable() {
@@ -367,7 +367,21 @@ public class SettingsActivity extends Activity {
         tvClipCtx.setPadding(0, dp(4), 0, dp(6));
         card.addView(tvClipCtx);
 
-        TextView note = tv("微信读不到无障碍文本时，每次复制的聊天会累计到这个 App 的剪贴板上下文，下次生成继续使用；选中候选时也会把“我：...”补进去。切换联系人/话题时建议清空，避免串上下文。", 12, MUTED, false);
+        clipAutoCheck = new CheckBox(this);
+        clipAutoCheck.setText("打开键盘时自动收集剪贴板（微信兜底）");
+        clipAutoCheck.setTextSize(14);
+        clipAutoCheck.setTextColor(TEXT);
+        clipAutoCheck.setPadding(0, dp(4), 0, dp(4));
+        clipAutoCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                App.prefs(SettingsActivity.this).edit()
+                        .putBoolean(ClipboardContext.PREF_AUTO_MERGE, isChecked).apply();
+            }
+        });
+        card.addView(clipAutoCheck);
+
+        TextView note = tv("微信读不到无障碍文本时，每次复制的聊天会累计到这个 App 的剪贴板上下文，下次生成继续使用；选中候选时也会把“我：...”补进去。开启自动收集后，每次打开键盘会把当前剪贴板合并进来；如果复制了敏感/非聊天内容，请关闭该开关。切换联系人/话题时建议手动清空。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(6));
         card.addView(note);
@@ -388,6 +402,9 @@ public class SettingsActivity extends Activity {
     private void refreshClipContext() {
         if (tvClipCtx == null) return;
         tvClipCtx.setText("剪贴板累计: " + ClipboardContext.summary(this));
+        if (clipAutoCheck != null) {
+            clipAutoCheck.setChecked(ClipboardContext.isAutoMerge(this));
+        }
     }
 
     private void buildLocalApi() {

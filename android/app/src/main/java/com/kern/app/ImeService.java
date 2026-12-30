@@ -145,6 +145,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         super.onStartInputView(info, restarting);
         currentEditor = info;
         keyboardVisible = true;
+        maybeMergeClipboardOnOpen();
         updateContextLabel();
         main.removeCallbacks(autoRunnable);
         if (App.autoSuggest(this) && !isSensitive(info)) {
@@ -224,6 +225,17 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         } else {
             tvContext.setText(label + (ChatReaderService.isEnabled(this) ? " · 无上下文" : " · 无障碍未开启"));
         }
+    }
+
+    private void maybeMergeClipboardOnOpen() {
+        if (!ClipboardContext.isAutoMerge(this)) return;
+        if (isSensitive(currentEditor)) return;
+        if (!App.isTargetApp(activeApp)) return;
+        if (!store.getSnapshot(activeApp).isEmpty()) return;
+        List<ChatStore.Msg> batch = readClipboard();
+        if (batch.isEmpty()) return;
+        List<ChatStore.Msg> merged = ClipboardContext.merge(this, activeApp, batch);
+        if (!merged.isEmpty()) updateContextLabel();
     }
 
     @Override
