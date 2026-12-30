@@ -62,7 +62,7 @@ public class SettingsActivity extends Activity {
     private LinearLayout root;
     private LinearLayout modelContainer;
     private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
-            tvApiBase, tvApiKey, tvApiModel, tvStyle;
+            tvApiBase, tvApiKey, tvApiModel, tvStyle, tvClipCtx;
     private EditText styleInstructionEdit, styleExamplesEdit;
     private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
@@ -94,6 +94,7 @@ public class SettingsActivity extends Activity {
         buildModels();
         buildReranker();
         buildReplyStyle();
+        buildContextManagement();
         buildLocalApi();
         buildLearning();
         buildStorage();
@@ -360,6 +361,35 @@ public class SettingsActivity extends Activity {
         toast("回复风格已保存");
     }
 
+    private void buildContextManagement() {
+        LinearLayout card = card("上下文管理");
+        tvClipCtx = tv("", 13, TEXT, false);
+        tvClipCtx.setPadding(0, dp(4), 0, dp(6));
+        card.addView(tvClipCtx);
+
+        TextView note = tv("微信读不到无障碍文本时，每次复制的聊天会累计到这个 App 的剪贴板上下文，下次生成继续使用；选中候选时也会把“我：...”补进去。切换联系人/话题时建议清空，避免串上下文。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, 0, 0, dp(6));
+        card.addView(note);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "清空剪贴板上下文", new Runnable() {
+            @Override
+            public void run() {
+                ClipboardContext.clearAll(SettingsActivity.this);
+                refreshClipContext();
+                toast("剪贴板上下文已清空");
+            }
+        });
+        card.addView(row);
+    }
+
+    private void refreshClipContext() {
+        if (tvClipCtx == null) return;
+        tvClipCtx.setText("剪贴板累计: " + ClipboardContext.summary(this));
+    }
+
     private void buildLocalApi() {
         LinearLayout card = card("本地 API（给 Moss）");
         tvLocalApi = tv("", 13, TEXT, false);
@@ -619,6 +649,7 @@ public class SettingsActivity extends Activity {
         renderModels();
         refreshRerank();
         refreshReplyStyle();
+        refreshClipContext();
         refreshLocalApi();
         refreshStorage();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");

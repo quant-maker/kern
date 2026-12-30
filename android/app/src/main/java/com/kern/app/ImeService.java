@@ -50,6 +50,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private boolean generating = false;
     private boolean keyboardVisible = false;
     private boolean autoTried = false;
+    private boolean lastContextFromClipboard = false;
     private int genSeq = 0;
     private long pendingGenId = -1;
     private int pendingSelectedIndex = -1;
@@ -213,10 +214,15 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (tvContext == null) return;
         List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
         String label = App.appLabel(activeApp);
-        if (msgs.isEmpty()) {
-            tvContext.setText(label + (ChatReaderService.isEnabled(this) ? " · 无上下文" : " · 无障碍未开启"));
-        } else {
+        if (!msgs.isEmpty()) {
             tvContext.setText(label + " · " + msgs.size() + " 条上下文");
+            return;
+        }
+        int clipCount = ClipboardContext.count(this, activeApp);
+        if (clipCount > 0) {
+            tvContext.setText(label + " · 剪贴板 " + clipCount + " 条");
+        } else {
+            tvContext.setText(label + (ChatReaderService.isEnabled(this) ? " · 无上下文" : " · 无障碍未开启"));
         }
     }
 
@@ -462,7 +468,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     private void recordExample(String reply) {
         if (!App.isTargetApp(activeApp)) return;
-        final List<ChatStore.Msg> snap = store.getSnapshot(activeApp);
+        List<ChatStore.Msg> snap = store.getSnapshot(activeApp);
+        if (snap.isEmpty()) snap = ClipboardContext.load(this, activeApp);
         final String ctx = ChatStore.snapshotJson(snap);
         final String app = activeApp;
         final String text = reply;
@@ -547,15 +554,24 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         }
         List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
         boolean fromClipboard = false;
-        if (msgs.isEmpty() && userTriggered) {
-            msgs = readClipboard();
-            fromClipboard = !msgs.isEmpty();
+        if (msgs.isEmpty()) {
+            List<ChatStore.Msg> batch = userTriggered
+                    ? readClipboard() : new ArrayList<ChatStore.Msg>();
+            List<ChatStore.Msg> buffered = ClipboardContext.merge(this, activeApp, batch);
+            if (!buffered.isEmpty()) {
+                msgs = buffered;
+                fromClipboard = true;
+            }
         }
+        lastContextFromClipboard = fromClipboard;
         if (msgs.isEmpty()) {
             if (userTriggered) showAiStatus("没读到聊天记录：在「Kern」里开启无障碍，或先复制聊天记录");
             return;
         }
-        if (fromClipboard) toast("已用剪贴板内容作为上下文");
+        if (fromClipboard) {
+            toast("已累计剪贴板上下文 " + msgs.size() + " 条");
+            updateContextLabel();
+        }
         final String contextJson = ChatStore.snapshotJson(msgs);
         List<ChatStore.Example> examples = store.similarExamples(activeApp, contextJson, 3, 80);
         boolean thinking = ModelManager.isThinking(id);
@@ -791,6 +807,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             pendingSelectedText = text;
         }
         recordExample(text);
+        if (lastContextFromClipboard) {
+            ClipboardContext.appendMine(this, activeApp, text);
+            updateContextLabel();
+        }
         clearAiBar();
     }
 
