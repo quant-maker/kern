@@ -7,6 +7,9 @@
 - 固定 release 签名：构建改用 `assembleRelease`，使用 GitHub Actions Secrets 中的固定 keystore；之后版本可覆盖安装，不再每次换 debug key。
 - 0.4.0/0.4.1 是临时 debug 签名，升级到 0.4.2 需最后一次卸载重装（会清本地模型/设置）；此后更新不再因签名丢数据。
 - 构建流水线增加 release APK 签名校验。
+- 手动回复自动学习：不选 AI 候选、自己打字发送后，输入框清空会被识别为真实回复，自动写入 RAG 风格样本；剪贴板模式下同时补 `我：...`。
+- 新增键盘「发送」按钮；AI 候选默认一键直接发送（设置 → 发送可关闭）。微信按显式 `IME_ACTION_SEND` 尝试；App 不接受时只插入并提示。
+- README 补充 Moss `Connection refused` 的排查：服务未启动、本地代理/ VPN 把 18080 转走、或不在同一 Android 用户空间。
 
 ## 0.4.1 — 2026-12-30
 

@@ -27,7 +27,13 @@ import java.util.concurrent.Executors;
 
 public class ImeService extends InputMethodService implements KeyboardView.Listener {
     private static final String TAG = "KernIme";
+    private static final String WECHAT_PACKAGE = "com.tencent.mm";
+    public static final String PREF_SEND_ON_CANDIDATE = "send_on_candidate";
     private static volatile ImeService INSTANCE;
+
+    public static boolean sendOnCandidate(Context c) {
+        return App.prefs(c).getBoolean(PREF_SEND_ON_CANDIDATE, true);
+    }
 
     private ChatStore store;
     private PinyinEngine pinyin;
@@ -38,6 +44,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private LinearLayout candBar;
     private HorizontalScrollView aiScroll;
     private TextView btnAi;
+    private TextView btnSend;
     private TextView tvContext;
     private TextView aiStatusView;
     private KeyboardView keyboard;
@@ -57,6 +64,29 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private String pendingSelectedText = null;
     private String activeApp = "";
     private EditorInfo currentEditor;
+    private String lastInputText = "";
+    private String lastAiInsertedText = null;
+    private String lastCapturedManualText = "";
+    private long lastCapturedManualTs = 0;
+
+    private final Runnable inputWatcher = new Runnable() {
+        @Override
+        public void run() {
+            if (!keyboardVisible) return;
+            String now = currentInputText();
+            if (!now.isEmpty()) {
+                if (lastAiInsertedText != null && !now.equals(lastAiInsertedText)) {
+                    lastAiInsertedText = null;
+                }
+                lastInputText = now;
+            } else if (!lastInputText.isEmpty()) {
+                String sent = lastInputText;
+                lastInputText = "";
+                onInputCleared(sent);
+            }
+            main.postDelayed(this, 500);
+        }
+    };
 
     private final Runnable autoRunnable = new Runnable() {
         @Override
@@ -97,6 +127,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         candBar = v.findViewById(R.id.candBar);
         aiScroll = v.findViewById(R.id.aiScroll);
         btnAi = v.findViewById(R.id.btnAi);
+        btnSend = v.findViewById(R.id.btnSend);
         tvContext = v.findViewById(R.id.tvContext);
         keyboard = v.findViewById(R.id.keyboard);
         keyboard.setListener(this);
@@ -107,6 +138,14 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 onAiClicked();
             }
         });
+        if (btnSend != null) {
+            btnSend.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    onSendClicked();
+                }
+            });
+        }
         TextView settings = v.findViewById(R.id.btnSettings);
         settings.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -129,6 +168,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
         cancelGeneration();
         finalizePendingGeneration();
+        main.removeCallbacks(inputWatcher);
+        lastInputText = "";
+        lastAiInsertedText = null;
         composing.setLength(0);
         candidates.clear();
         shift = false;
@@ -147,6 +189,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         keyboardVisible = true;
         maybeMergeClipboardOnOpen();
         updateContextLabel();
+        lastInputText = currentInputText();
+        lastAiInsertedText = null;
+        main.removeCallbacks(inputWatcher);
+        main.postDelayed(inputWatcher, 500);
         main.removeCallbacks(autoRunnable);
         if (App.autoSuggest(this) && !isSensitive(info)) {
             main.postDelayed(autoRunnable, 1000);
@@ -155,6 +201,16 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        main.removeCallbacks(inputWatcher);
+        if (keyboardVisible && !lastInputText.isEmpty()) {
+            String now = currentInputText();
+            if (now.isEmpty()) {
+                String sent = lastInputText;
+                lastInputText = "";
+                onInputCleared(sent);
+            }
+        }
+        lastInputText = "";
         keyboardVisible = false;
         main.removeCallbacks(autoRunnable);
         cancelGeneration();
@@ -171,6 +227,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     @Override
     public void onDestroy() {
         INSTANCE = null;
+        main.removeCallbacks(inputWatcher);
         finalizePendingGeneration();
         if (io != null) io.shutdownNow();
         super.onDestroy();
@@ -236,6 +293,116 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (batch.isEmpty()) return;
         List<ChatStore.Msg> merged = ClipboardContext.merge(this, activeApp, batch);
         if (!merged.isEmpty()) updateContextLabel();
+    }
+
+    private String currentInputText() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return "";
+        try {
+            CharSequence before = ic.getTextBeforeCursor(1200, 0);
+            CharSequence after = ic.getTextAfterCursor(400, 0);
+            String s = (before == null ? "" : before.toString())
+                    + (after == null ? "" : after.toString());
+            return s.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private boolean hasChatContext() {
+        return !store.getSnapshot(activeApp).isEmpty()
+                || ClipboardContext.count(this, activeApp) > 0;
+    }
+
+    private boolean isClipboardMode() {
+        return store.getSnapshot(activeApp).isEmpty()
+                && ClipboardContext.count(this, activeApp) > 0;
+    }
+
+    /** A reply the user actually sent by typing, not one of our candidates. */
+    private void captureManualReply(String text, boolean requireChatContext) {
+        if (text == null || isSensitive(currentEditor)) return;
+        String t = text.trim();
+        if (t.isEmpty() || t.length() > 600) return;
+        if (!App.isTargetApp(activeApp)) return;
+        if (requireChatContext && !hasChatContext()) return;
+        long now = System.currentTimeMillis();
+        if (t.equals(lastCapturedManualText) && now - lastCapturedManualTs < 2500) return;
+        lastCapturedManualText = t;
+        lastCapturedManualTs = now;
+        recordExample(t);
+        if (isClipboardMode()) {
+            ClipboardContext.appendMine(this, activeApp, t);
+            updateContextLabel();
+        }
+    }
+
+    private void onInputCleared(String sent) {
+        if (sent == null) return;
+        if (lastAiInsertedText != null && sent.equals(lastAiInsertedText)) {
+            lastAiInsertedText = null;
+            return;
+        }
+        lastAiInsertedText = null;
+        captureManualReply(sent, true);
+    }
+
+    private int resolveSendAction(EditorInfo info) {
+        if (info == null) return 0;
+        int action = info.imeOptions & EditorInfo.IME_MASK_ACTION;
+        if (action == EditorInfo.IME_ACTION_SEND) return action;
+        // WeChat reports DONE (and sometimes NONE/UNSPECIFIED) for its multi-line
+        // composer, but still accepts an explicit IME_ACTION_SEND request.
+        if (WECHAT_PACKAGE.equals(info.packageName)
+                && (info.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+                && (action == EditorInfo.IME_ACTION_DONE
+                || action == EditorInfo.IME_ACTION_NONE
+                || action == EditorInfo.IME_ACTION_UNSPECIFIED)) {
+            return EditorInfo.IME_ACTION_SEND;
+        }
+        return 0;
+    }
+
+    private boolean sendCurrentInput() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return false;
+        if (composing.length() > 0) {
+            commitFirstIfComposing();
+            ic = getCurrentInputConnection();
+            if (ic == null) return false;
+        }
+        int action = resolveSendAction(currentEditor);
+        if (action == 0) return false;
+        try {
+            return ic.performEditorAction(action);
+        } catch (Throwable e) {
+            Log.w(TAG, "sendCurrentInput", e);
+            return false;
+        }
+    }
+
+    private void onSendClicked() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0) {
+            commitFirstIfComposing();
+            ic = getCurrentInputConnection();
+            if (ic == null) return;
+        }
+        if (currentInputText().isEmpty()) {
+            toast("没有可发送的内容");
+            return;
+        }
+        String captured = null;
+        if (!isSensitive(currentEditor)) captured = recordTypedText(ic);
+        finalizeGenerationOnSend(captured);
+        if (sendCurrentInput()) {
+            lastInputText = "";
+            lastAiInsertedText = null;
+            toast("已请求发送");
+        } else {
+            toast("当前 App 不支持键盘发送，请点原 App 发送按钮");
+        }
     }
 
     @Override
@@ -470,7 +637,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (cs == null) return null;
             String text = cs.toString().trim();
             if (text.isEmpty() || text.length() > 600) return null;
-            recordExample(text);
+            if (lastAiInsertedText == null || !lastAiInsertedText.equals(text)) {
+                captureManualReply(text, false);
+            }
             return text;
         } catch (Throwable e) {
             Log.w(TAG, "recordTypedText", e);
@@ -813,6 +982,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             renderCandidates();
         }
         ic.commitText(text, 1);
+        String inserted = currentInputText();
+        lastInputText = inserted;
+        lastAiInsertedText = inserted;
         if (pendingGenId >= 0) {
             store.updateGeneration(pendingGenId, index, text, "selected");
             pendingSelectedIndex = index;
@@ -824,6 +996,13 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             updateContextLabel();
         }
         clearAiBar();
+        if (sendOnCandidate(this)) {
+            if (sendCurrentInput()) {
+                toast("已请求发送");
+            } else {
+                toast("已插入；当前 App 不支持键盘发送，请点原 App 发送按钮");
+            }
+        }
     }
 
     private void toast(String s) {
