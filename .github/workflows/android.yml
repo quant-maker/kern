@@ -88,3 +88,19 @@ jobs:
           files: release/Qingyu-v${{ steps.version.outputs.version }}.apk
           generate_release_notes: false
           prerelease: false
+
+      - name: Email APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+        run: |
+          if [ -z "$SMTP_USER" ] || [ -z "$SMTP_PASS" ] || [ -z "$MAIL_TO" ]; then
+            echo "SMTP secrets not configured; skipping email"
+            exit 0
+          fi
+          python3 scripts/send_apk_email.py \
+            "release/Qingyu-v${{ steps.version.outputs.version }}.apk" \
+            "轻语 ${{ github.ref_name }} APK"
