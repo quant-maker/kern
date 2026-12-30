@@ -125,7 +125,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("Kern", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 AI · 0.4.1 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 AI · 0.4.2 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }

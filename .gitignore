@@ -3,6 +3,12 @@
 .bootstrap/dl/
 .bootstrap/pylibs/
 .bootstrap/*.tar.gz
+.bootstrap/*.zip
+.bootstrap/*.p12
+.bootstrap/*.jks
+.bootstrap/jdk17/
+.bootstrap/secrets_payload.json
+.bootstrap/public_key.json
 .bootstrap/*.log
 .bootstrap/gh_token.tmp
 .bootstrap/gh_probe.sh

@@ -5,10 +5,12 @@
 一个从本地 AI 输入法开始、正在变成可被其他 App 调用的本地 LLM 引擎。当前 Android 版本用真输入法的方式接管键盘，读取当前聊天窗口，用手机上的 Qwen3 生成 3 条“像我”的回复，点选即插入输入框；聊天内容、输入和生成全部在手机本地完成。
 
 > 0.4.0 起包名改为 `com.kern.app`，旧版不兼容覆盖升级；请先卸载旧版再安装 Kern，本地模型需重新下载，API Key 会重新生成。
+>
+> 0.4.2 起使用固定 release keystore 签名，之后可以直接覆盖升级。0.4.0/0.4.1 是临时 debug key 签名，升级到 0.4.2 需要最后一次卸载重装；这一步会清本地模型和设置。
 
 > APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Kern-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
 
-## 现在能做什么（0.4.1）
+## 现在能做什么（0.4.2）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -138,7 +140,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 ## 版本与发布
 
-- 版本号遵循 SemVer：`versionName` 形如 `0.4.1`，Git tag 为 `v0.4.1`，APK 资产为 `Kern-v0.4.1.apk`。
+- 版本号遵循 SemVer：`versionName` 形如 `0.4.2`，Git tag 为 `v0.4.2`，APK 资产为 `Kern-v0.4.2.apk`。
 - 发版前同步修改：`android/app/build.gradle` 的 `versionName`/`versionCode`、设置页版本号、本文件、[CHANGELOG.md](CHANGELOG.md)。
 - `main` 的 push / 手动触发只构建 artifact；推送 `vX.Y.Z` tag 才会创建对应 Release。
 - workflow 会校验 tag（去掉 `v`）必须等于 `versionName`，避免发错版本。

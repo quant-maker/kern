@@ -2,6 +2,12 @@
 
 遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Kern-vX.Y.Z.apk` 是对应 APK。
 
+## 0.4.2 — 2026-12-30
+
+- 固定 release 签名：构建改用 `assembleRelease`，使用 GitHub Actions Secrets 中的固定 keystore；之后版本可覆盖安装，不再每次换 debug key。
+- 0.4.0/0.4.1 是临时 debug 签名，升级到 0.4.2 需最后一次卸载重装（会清本地模型/设置）；此后更新不再因签名丢数据。
+- 构建流水线增加 release APK 签名校验。
+
 ## 0.4.1 — 2026-12-30
 
 - 设置页本地 API 信息拆分为 Base URL、API Key、Model 三行，每行提供独立「复制」按钮；移除合并的「复制配置」。

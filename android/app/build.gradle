@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def kernKeystorePath = System.getenv("KERN_KEYSTORE_PATH")
+
 android {
     namespace 'com.kern.app'
     compileSdk 34
@@ -11,8 +13,8 @@ android {
         applicationId 'com.kern.app'
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName '0.4.1'
+        versionCode 10
+        versionName '0.4.2'
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -60,11 +62,23 @@ android {
             useLegacyPackaging false
         }
     }
+    signingConfigs {
+        release {
+            if (kernKeystorePath) {
+                storeFile file(kernKeystorePath)
+                storePassword System.getenv("KERN_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KERN_KEY_ALIAS")
+                keyPassword System.getenv("KERN_KEY_PASSWORD")
+                storeType 'PKCS12'
+            }
+        }
+    }
     buildTypes {
         debug {
             minifyEnabled false
         }
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
         }
     }

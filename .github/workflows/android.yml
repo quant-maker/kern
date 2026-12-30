@@ -42,9 +42,30 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 secret is not configured"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kern-release.p12"
+          echo "KERN_KEYSTORE_PATH=$RUNNER_TEMP/kern-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        env:
+          KERN_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KERN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KERN_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify release signature
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT" -path '*/build-tools/34.0.0/apksigner' | head -n 1)
+          "$APKSIGNER" verify --print-certs "$APK"
 
       - name: Prepare versioned APK
         id: version
@@ -55,7 +76,7 @@ jobs:
             exit 1
           fi
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release/Kern-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "release/Kern-v${VERSION}.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ls -lh release
 
