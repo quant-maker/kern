@@ -1,5 +1,6 @@
 package com.qingyu.ime;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
@@ -9,7 +10,9 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -56,7 +59,7 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout root;
     private LinearLayout modelContainer;
-    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage;
+    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi;
     private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
@@ -86,6 +89,7 @@ public class SettingsActivity extends Activity {
         buildSetup();
         buildModels();
         buildReranker();
+        buildLocalApi();
         buildLearning();
         buildStorage();
         buildDiagnostics();
@@ -115,7 +119,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("轻语", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.2.0 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 LLM 输入法 · 0.3.0 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -244,6 +248,42 @@ public class SettingsActivity extends Activity {
             @Override
             public void run() {
                 testReranker();
+            }
+        });
+        card.addView(row);
+    }
+
+    private void buildLocalApi() {
+        LinearLayout card = card("本地 API（给 Moss）");
+        tvLocalApi = tv("", 13, TEXT, false);
+        tvLocalApi.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tvLocalApi.setPadding(0, dp(4), 0, dp(4));
+        tvLocalApi.setTextIsSelectable(true);
+        card.addView(tvLocalApi);
+
+        TextView note = tv("轻语提供本机 LLM（Qwen3）：在 Moss 里新增一个 OpenAI 兼容 API，Base URL、API Key、Model 填上面的值即可。只监听 127.0.0.1，不对局域网开放。Moss 的 ASR/TTS/超分仍由 Moss 自己处理。服务启动后会常驻通知；停止服务后 Moss 的本地 LLM 会断开。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, 0, 0, dp(8));
+        card.addView(note);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "复制配置", new Runnable() {
+            @Override
+            public void run() {
+                copyLocalApiConfig();
+            }
+        });
+        addChip(row, "启动本地 API", new Runnable() {
+            @Override
+            public void run() {
+                startLocalApi();
+            }
+        });
+        addChip(row, "停止", new Runnable() {
+            @Override
+            public void run() {
+                stopLocalApi();
             }
         });
         card.addView(row);
@@ -448,6 +488,7 @@ public class SettingsActivity extends Activity {
 
         renderModels();
         refreshRerank();
+        refreshLocalApi();
         refreshStorage();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
         autoCheck.setChecked(App.autoSuggest(this));
@@ -477,6 +518,67 @@ public class SettingsActivity extends Activity {
         tvRerank.setText(s);
         rerankCheck.setChecked(enabled);
         rerankLowerCheck.setChecked(Reranker.isLowercase(this));
+    }
+
+    private void refreshLocalApi() {
+        if (tvLocalApi == null) return;
+        String id = ModelManager.defaultModelId(this);
+        ModelManager.Model m = id.isEmpty() ? null : ModelManager.find(this, id);
+        String model = m == null ? "未选择" : m.name + "（" + id + "）";
+        String key = LocalApiService.ensureKey(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append(LocalApiService.isRunning() ? "运行中" : "未启动").append('\n');
+        sb.append("Base URL: ").append(LocalApiService.baseUrl(this)).append('\n');
+        sb.append("API Key: ").append(key).append('\n');
+        sb.append("Model: ").append(LocalApiService.apiModelId(this)).append('\n');
+        sb.append("当前模型: ").append(model);
+        String err = LocalApiService.lastError(this);
+        if (err != null && !err.isEmpty()) sb.append('\n').append(err);
+        tvLocalApi.setText(sb);
+    }
+
+    private void startLocalApi() {
+        if (ModelManager.defaultModelId(this).isEmpty()) {
+            toast("请先在「本地模型」下载或选择 GGUF");
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
+            }
+            Intent intent = new Intent(this, LocalApiService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+            else startService(intent);
+            toast("本地 API 启动中");
+            main.postDelayed(refreshTask, 600);
+        } catch (Throwable e) {
+            toast("启动失败: " + e.getMessage());
+        }
+    }
+
+    private void stopLocalApi() {
+        try {
+            stopService(new Intent(this, LocalApiService.class));
+            toast("本地 API 已停止");
+            main.postDelayed(refreshTask, 400);
+        } catch (Throwable e) {
+            toast("停止失败: " + e.getMessage());
+        }
+    }
+
+    private void copyLocalApiConfig() {
+        String text = "Base URL: " + LocalApiService.baseUrl(this)
+                + "\nAPI Key: " + LocalApiService.ensureKey(this)
+                + "\nModel: " + LocalApiService.apiModelId(this);
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Qingyu Local API", text));
+            toast("本地 API 配置已复制");
+        } catch (Throwable e) {
+            toast("复制失败: " + e.getMessage());
+        }
     }
 
     private void refreshStorage() {

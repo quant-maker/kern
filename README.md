@@ -6,7 +6,7 @@
 
 > APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Qingyu-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
 
-## 现在能做什么（0.2.0）
+## 现在能做什么（0.3.0）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -19,6 +19,7 @@
 - 模型管理：ModelScope 国内直连下载（Qwen3-4B-Instruct-2507 / Qwen3-1.7B），也支持导入 GGUF
 - **可选候选重排**：导入 `reranker.onnx` 后，3 条 AI 候选会先经过 30M 级 ONNX 重排器打分再排序（不导入则保持原顺序）
 - 密码框/隐私输入框自动禁用 AI 生成和记录
+- **本地 API（给 Moss）**：轻语作为本地推理引擎，设置里可启动本机 OpenAI 兼容 API（默认 `http://127.0.0.1:18080/v1`，随机 API Key），Moss 直接填 Base URL/Key/Model 调用；模型和 llama.cpp 仍只留在轻语
 - 一键清除全部本地数据：模型、`reranker.onnx`、聊天快照/样本/候选组、全部设置；不会删除你导出的 JSONL 或手动导入的原始文件
 
 ## 安装与首次设置
@@ -33,6 +34,20 @@
 4. 打开微信聊天 → 点输入框 → 切到轻语键盘。键盘上方会出现 AI 候选；点一条即插入，然后按你自己的发送键发送。
 
 没有读到聊天记录时，键盘会显示“无上下文”。这时长按复制对方消息，再点「✨ AI 回复」，会以剪贴板内容作为上下文生成。
+
+## 本地 API（给 Moss）
+
+Moss 不重复存 Qwen3-4B，也不重复带 llama.cpp：
+
+1. 轻语 → 设置 → **本地 API（给 Moss）** → 「启动本地 API」；
+2. 点「复制配置」，得到当前 Base URL、API Key、Model；
+3. Moss 里新增一个 OpenAI 兼容 API 配置：Base URL 填 `http://127.0.0.1:18080/v1`，API Key 填轻语显示的 Key，Model 填显示值；
+4. Moss 仍需允许访问 `127.0.0.1` 的明文 HTTP（如果它默认拦截 HTTP，需要在 Moss 的 Android 网络配置里放行 localhost）；
+5. 服务是前台服务，会显示常驻通知；可在通知或设置里停止。
+
+接口实现：`GET /v1/models`、`POST /v1/chat/completions`（流式 SSE 和非流式）。支持 `Authorization: Bearer <key>`，绑定 `127.0.0.1`，不对局域网开放。轻语自己的 AI 候选仍直接调用同一个 `ReplyEngine`；Moss 请求也复用同一份模型和 llama.cpp，但两边同时生成时会出现“本地模型正忙”。
+
+**边界**：轻语只提供输入法和 LLM；Moss 的 ASR、TTS、超分仍留在 Moss。Moss 侧应移除 Qwen3-0.6B-MNN 和 MNN 本地聊天，改调用本 API；语音/超分模型不迁移。
 
 ## 模型与速度说明
 
@@ -53,7 +68,7 @@ App 内置 BERT 中文词表（21128 词，Chinese-LERT/UER/MiniRBT 共用同一
 
 ## 隐私
 
-- 只有下载模型时会联网。
+- 只有下载模型和本地 API 监听时会用到网络权限；本地 API 只绑定 `127.0.0.1`。
 - 聊天文本、输入文本、生成结果、学习样本都在本机。
 - 无障碍服务在配置里**限定了 6 个包名**，并且只有在轻语键盘处于该 App 的输入框时才抓取当前窗口。
 - 密码框、隐私输入框（`IME_FLAG_NO_PERSONALIZED_LEARNING`）会跳过 AI。
@@ -96,7 +111,7 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 ## 版本与发布
 
-- 版本号遵循 SemVer：`versionName` 形如 `0.2.0`，Git tag 为 `v0.2.0`，APK 资产为 `Qingyu-v0.2.0.apk`。
+- 版本号遵循 SemVer：`versionName` 形如 `0.3.0`，Git tag 为 `v0.3.0`，APK 资产为 `Qingyu-v0.3.0.apk`。
 - 发版前同步修改：`android/app/build.gradle` 的 `versionName`/`versionCode`、设置页版本号、本文件、[CHANGELOG.md](CHANGELOG.md)。
 - `main` 的 push / 手动触发只构建 artifact；推送 `vX.Y.Z` tag 才会创建对应 Release。
 - workflow 会校验 tag（去掉 `v`）必须等于 `versionName`，避免发错版本。

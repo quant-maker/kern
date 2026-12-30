@@ -2,6 +2,13 @@
 
 遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Qingyu-vX.Y.Z.apk` 是对应 APK。
 
+## 0.3.0 — 2026-12-30
+
+- 轻语新增本机 OpenAI 兼容 LLM API（仅 `127.0.0.1`）：`GET /v1/models`、`POST /v1/chat/completions`，支持 SSE 流式和非流式。
+- 前台服务 + 设置页「本地 API（给 Moss）」：启动/停止、自动生成的 API Key、复制 Base URL/Key/Model 配置。
+- 模型和 llama.cpp 仍只在轻语中，使用当前选中的 Qwen3-4B/1.7B GGUF；Moss 只做 API 客户端，不需要再带 Qwen3-0.6B-MNN 或 MNN。
+- 轻语不接管 ASR/TTS/超分；这些仍留在 Moss。
+
 ## 0.2.0 — 2026-12-30
 
 - 新增轻语 logo 与 Android adaptive icon（靛紫渐变 + 白色对话气泡 + 三点 + 金色星火）。
