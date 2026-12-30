@@ -60,6 +60,26 @@ public final class ReplyEngine {
         }
     }
 
+    public void reset() {
+        cancel();
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (ReplyEngine.this) {
+                    if (handle != 0) {
+                        try {
+                            LlamaBridge.nativeFree(handle);
+                        } catch (Throwable ignored) {
+                        }
+                        handle = 0;
+                        loadedPath = null;
+                    }
+                    error = null;
+                }
+            }
+        });
+    }
+
     public void submit(final String modelPath, final String prompt, final int maxTokens,
                        final float temp, final int nCtx, final int threads, final Listener listener) {
         if (busy) {

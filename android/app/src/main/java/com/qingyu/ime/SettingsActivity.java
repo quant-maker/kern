@@ -56,7 +56,7 @@ public class SettingsActivity extends Activity {
 
     private LinearLayout root;
     private LinearLayout modelContainer;
-    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank;
+    private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage;
     private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
@@ -87,6 +87,7 @@ public class SettingsActivity extends Activity {
         buildModels();
         buildReranker();
         buildLearning();
+        buildStorage();
         buildDiagnostics();
         buildFooter();
         refreshAll();
@@ -114,7 +115,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("轻语", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.1.3 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 LLM 输入法 · 0.1.4 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -291,13 +292,36 @@ public class SettingsActivity extends Activity {
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setGravity(Gravity.END);
-        addChip(row2, "清空数据", new Runnable() {
+        addChip(row2, "清空学习记录", new Runnable() {
             @Override
             public void run() {
                 confirmClear();
             }
         });
         card.addView(row2);
+    }
+
+    private void buildStorage() {
+        LinearLayout card = card("存储与清理");
+        tvStorage = tv("", 13, MUTED, false);
+        tvStorage.setPadding(0, dp(4), 0, dp(4));
+        card.addView(tvStorage);
+
+        TextView note = tv("「清除全部本地数据」会删除：已下载/导入的所有 GGUF、reranker.onnx、聊天快照/样本/候选组、所有设置。\n" +
+                "不会删除：导出的 JSONL、你手动导入的原始文件、APK。清除后如果继续使用键盘，会重新采集聊天数据；要彻底清空建议清除后直接卸载。", 12, MUTED, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, 0, 0, dp(8));
+        card.addView(note);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        addChip(row, "清除全部本地数据", new Runnable() {
+            @Override
+            public void run() {
+                confirmClearAllLocalData();
+            }
+        });
+        card.addView(row);
     }
 
     private void buildDiagnostics() {
@@ -424,6 +448,7 @@ public class SettingsActivity extends Activity {
 
         renderModels();
         refreshRerank();
+        refreshStorage();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
         autoCheck.setChecked(App.autoSuggest(this));
         tvDiag.setText(buildDiag());
@@ -452,6 +477,24 @@ public class SettingsActivity extends Activity {
         tvRerank.setText(s);
         rerankCheck.setChecked(enabled);
         rerankLowerCheck.setChecked(Reranker.isLowercase(this));
+    }
+
+    private void refreshStorage() {
+        if (tvStorage == null) return;
+        long bytes = dirSize(App.modelsDir(this));
+        tvStorage.setText("模型目录 " + ModelManager.humanSize(bytes)
+                + " · 样本 " + storeCount() + " 条 / 候选组 " + storeGenerationCount() + " 组");
+    }
+
+    private static long dirSize(File f) {
+        if (f == null || !f.exists()) return 0;
+        if (f.isFile()) return f.length();
+        long total = 0;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) total += dirSize(c);
+        }
+        return total;
     }
 
     private int storeGenerationCount() {
@@ -607,6 +650,68 @@ public class SettingsActivity extends Activity {
                         });
                     }
                 }).show();
+    }
+
+    private void confirmClearAllLocalData() {
+        new AlertDialog.Builder(this)
+                .setTitle("清除全部本地数据？")
+                .setMessage("将删除：\n• 已下载/导入的所有 GGUF 模型\n• reranker.onnx\n• 聊天快照、样本、候选组\n• 所有设置\n\n" +
+                        "不会删除：导出的 JSONL、你手动导入的原始文件、APK。\n" +
+                        "清除后如果继续使用键盘，会重新采集聊天数据；要彻底清空建议清除后直接卸载。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清除并重置", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        clearAllLocalData();
+                    }
+                }).show();
+    }
+
+    private void clearAllLocalData() {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                for (ModelManager.Model m : ModelManager.BUILTIN) {
+                    long id = ModelManager.downloadId(this, m);
+                    if (id >= 0) {
+                        try {
+                            dm.remove(id);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        ReplyEngine.get().reset();
+        Reranker.reset();
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    deleteRecursive(App.modelsDir(SettingsActivity.this));
+                    new ChatStore(SettingsActivity.this).clearAll();
+                    App.prefs(SettingsActivity.this).edit().clear().apply();
+                } catch (Throwable ignored) {
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast("已清除全部本地数据；若要彻底清空，请现在卸载 App");
+                        refreshAll();
+                    }
+                });
+            }
+        });
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursive(c);
+        }
+        f.delete();
     }
 
     private void showPicker() {
