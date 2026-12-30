@@ -3,6 +3,7 @@ name: Android APK
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   workflow_dispatch:
 
 permissions:
@@ -45,22 +46,45 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Show APK
-        run: ls -lh android/app/build/outputs/apk/debug/
+      - name: Prepare versioned APK
+        id: version
+        run: |
+          VERSION="$(sed -n "s/^[[:space:]]*versionName[[:space:]]*'\(.*\)'/\1/p" android/app/build.gradle | head -n 1)"
+          if [ -z "$VERSION" ]; then
+            echo "versionName not found in android/app/build.gradle"
+            exit 1
+          fi
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/Qingyu-v${VERSION}.apk"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          ls -lh release
+
+      - name: Verify tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="${{ steps.version.outputs.version }}"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "tag v$TAG does not match versionName $VERSION"
+            exit 1
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: qingyu-ime-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Qingyu-v${{ steps.version.outputs.version }}
+          path: release/Qingyu-v${{ steps.version.outputs.version }}.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: 轻语 build-${{ github.run_number }}
-          prerelease: true
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          tag_name: ${{ github.ref_name }}
+          name: 轻语 ${{ github.ref_name }}
+          body: |
+            版本化发布，详见仓库中的 CHANGELOG.md。
+          files: release/Qingyu-v${{ steps.version.outputs.version }}.apk
           generate_release_notes: false
+          prerelease: false

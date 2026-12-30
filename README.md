@@ -1,10 +1,12 @@
 # 轻语 · 本地 LLM 输入法
 
+<p align="center"><img src="docs/logo.svg" alt="轻语：本地 AI 输入法" width="420"></p>
+
 在 Android（OPPO Find X10 / arm64）上运行的本地 AI 输入法：用真输入法的方式接管键盘，读取当前聊天窗口，用手机上的 Qwen3 生成 3 条“像我”的回复，点选即插入输入框。聊天内容、输入和生成全部在手机本地完成。
 
-> APK 由 GitHub Actions 构建。在仓库的 **Releases** 页面下载最新的 `build-*` 里的 `app-debug.apk` 即可。
+> APK 由 GitHub Actions 构建。在仓库 **Releases** 页面下载最新版本的 `Qingyu-vX.Y.Z.apk`。发布使用 `vX.Y.Z` tag，不再使用 build 编号或 `app-debug.apk`。
 
-## 现在能做什么（0.1.4）
+## 现在能做什么（0.2.0）
 
 - 中文拼音输入（自建 34.5 万词条的轻量词典）+ 英文输入 + 符号/数字面板
 - 无障碍服务自动读取当前聊天窗口（微信、QQ、小红书、抖音、飞书、Soul）
@@ -21,7 +23,7 @@
 
 ## 安装与首次设置
 
-1. 从 Releases 下载 `app-debug.apk` 安装（需要允许该来源安装）。
+1. 从 Releases 下载最新 `Qingyu-vX.Y.Z.apk` 安装（需要允许该来源安装）。
 2. 打开「轻语」：
    - ① 点“输入法设置”→ 启用“轻语输入法”
    - ② 点“选择输入法”→ 选“轻语”
@@ -77,7 +79,10 @@ android/                         Android 工程（Java，无 AndroidX/Compose �
   app/src/main/cpp/
     llama_jni.cpp                llama.cpp JNI
     llama.cpp/                   裁剪后的 llama.cpp 源码（MIT）
-.github/workflows/android.yml    GitHub Actions：构建 APK → Release
+.github/workflows/android.yml    GitHub Actions：tag vX.Y.Z 构建并发布版本化 APK
+docs/logo.svg                    品牌 logo（README 用）
+docs/logo-icon.svg               图标源文件
+CHANGELOG.md                     版本记录
 docs/ARCHITECTURE.md             设计、数据流、学习闭环
 training/                        重排器数据整理 / Colab 训练脚本 / 数据格式说明
 .bootstrap/                      词典生成与（可选）本地工具链脚本
@@ -85,7 +90,16 @@ training/                        重排器数据整理 / Colab 训练脚本 / �
 
 ## 自己构建
 
-本项目不需要本地 Android 环境：push 到 `main` 或手动触发 `Android APK` workflow 即可。workflow 会安装 JDK 17 / Android SDK 34 / NDK r27c / CMake 3.22.1，用 Gradle 8.7 构建，把 `app-debug.apk` 上传为 artifact 并发布到 Releases。
+本项目不需要本地 Android 环境。push 到 `main` 或手动触发 `Android APK` workflow 只会构建 artifact，不会发 Release；打 `vX.Y.Z` tag 才会发布对应版本，资产名为 `Qingyu-vX.Y.Z.apk`。workflow 会安装 JDK 17 / Android SDK 34 / NDK r27c / CMake 3.22.1，用 Gradle 8.7 构建。
+
+当前 APK 使用开发签名。以后如果换成正式签名，需要重装一次（Android 不允许不同签名覆盖安装）。
+
+## 版本与发布
+
+- 版本号遵循 SemVer：`versionName` 形如 `0.2.0`，Git tag 为 `v0.2.0`，APK 资产为 `Qingyu-v0.2.0.apk`。
+- 发版前同步修改：`android/app/build.gradle` 的 `versionName`/`versionCode`、设置页版本号、本文件、[CHANGELOG.md](CHANGELOG.md)。
+- `main` 的 push / 手动触发只构建 artifact；推送 `vX.Y.Z` tag 才会创建对应 Release。
+- workflow 会校验 tag（去掉 `v`）必须等于 `versionName`，避免发错版本。
 
 ## 持续学习路线
 

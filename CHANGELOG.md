@@ -1,0 +1,37 @@
+# 更新记录
+
+遵循 [Semantic Versioning](https://semver.org/)：`vX.Y.Z` 是 Git tag，`Qingyu-vX.Y.Z.apk` 是对应 APK。
+
+## 0.2.0 — 2026-12-30
+
+- 新增轻语 logo 与 Android adaptive icon（靛紫渐变 + 白色对话气泡 + 三点 + 金色星火）。
+- 发布改用语义化版本：tag `vX.Y.Z` 才创建 Release，资产名 `Qingyu-vX.Y.Z.apk`；不再使用 `build-N` 和 `app-debug.apk`。
+- `versionName`、`versionCode`、README、设置页版本号和本文件同步维护。
+
+## 0.1.4 — 2026-12-30
+
+- 设置页增加「清除全部本地数据」：模型、`reranker.onnx`、聊天快照/样本/候选组、偏好设置。
+- 区分「清空学习记录」与「清除全部本地数据」；不会删除导出的 JSONL 或手动导入的原始文件。
+- 清除时取消进行中的模型下载并释放已加载的 llama 会话。
+
+## 0.1.3 — 2026-12-30
+
+- 上下文抓取改用 `getWindows()` 选择聊天 App 的窗口，避开输入法窗口。
+- 顶部状态区分「无障碍未开启」和「无上下文」；诊断页增加窗口类型/包名。
+- 修复使用输入法时可能读到错误窗口、导致回复像随机的问题。
+
+## 0.1.2 — 2026-12-29
+
+- 接入可选 ONNX 候选重排：导入 `reranker.onnx` 后对 3 条候选打分排序。
+- 新增纯 Java Bert WordPiece 分词器、免 Android 依赖的 ONNX Runtime Android 依赖；设置页新增重排导入/启用/测试。
+- 模型下载与 GGUF 导入、拼音词典、无障碍抓取、候选级数据采集均保持可用。
+
+## 0.1.1 — 2026-12-29
+
+- 记录每次生成的 3 条候选（selected / edited / ignored）作为候选组，支持导出 `qingyu_generations_*.jsonl`。
+- 候选组可用于训练 30M 重排器或后续 DPO。
+
+## 0.1.0 — 2026-12-28
+
+- 首个可用版本：Android IME、手绘键盘、拼音词典、无障碍读取聊天、本地 Qwen3（llama.cpp JNI）生成 3 条候选、插入输入框。
+- 本地 SQLite 学习样本与 JSONL 导出、模型下载/导入、设置与诊断页。
