@@ -114,7 +114,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("轻语", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 LLM 输入法 · 0.1.2 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 LLM 输入法 · 0.1.3 · 聊天内容不离开手机", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -904,6 +904,8 @@ public class SettingsActivity extends Activity {
         String cap = App.prefs(this).getString("debug_capture", "");
         if (cap.isEmpty()) cap = "(还没有抓到聊天记录)";
         sb.append(cap);
+        String win = App.prefs(this).getString("debug_windows", "");
+        if (!win.isEmpty()) sb.append("\n窗口: ").append(win);
         return sb.toString();
     }
 

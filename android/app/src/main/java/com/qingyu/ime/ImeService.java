@@ -214,7 +214,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
         String label = App.appLabel(activeApp);
         if (msgs.isEmpty()) {
-            tvContext.setText(label + " · 无上下文");
+            tvContext.setText(label + (ChatReaderService.isEnabled(this) ? " · 无上下文" : " · 无障碍未开启"));
         } else {
             tvContext.setText(label + " · " + msgs.size() + " 条上下文");
         }

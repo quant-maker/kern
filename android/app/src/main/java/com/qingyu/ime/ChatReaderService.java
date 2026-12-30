@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -116,17 +117,52 @@ public class ChatReaderService extends AccessibilityService {
         final String pkg = App.getActiveImePackage();
         if (pkg == null || !App.isTargetApp(pkg)) return;
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return;
-
         final ArrayList<Row> rows = new ArrayList<>();
+        int windowCount = 0;
+        int targetWindowCount = 0;
+        StringBuilder winDebug = new StringBuilder();
         try {
-            collect(root, rows, 0);
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                windowCount = windows.size();
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo root = w.getRoot();
+                    CharSequence p = root == null ? null : root.getPackageName();
+                    winDebug.append(w.getType()).append(':')
+                            .append(p == null ? "?" : p.toString()).append(';');
+                    if (root == null) continue;
+                    if (p == null || !pkg.contentEquals(p)) continue;
+                    if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                    targetWindowCount++;
+                    collect(root, rows, 0);
+                }
+            }
         } catch (Throwable e) {
-            Log.e(TAG, "collect failed", e);
+            Log.w(TAG, "getWindows failed", e);
+        }
+        // Some devices only expose the active window; try it as a fallback.
+        if (rows.isEmpty()) {
+            try {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                if (root != null) {
+                    CharSequence p = root.getPackageName();
+                    if (p != null && pkg.contentEquals(p)) {
+                        targetWindowCount++;
+                        collect(root, rows, 0);
+                    }
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "active window fallback failed", e);
+            }
+        }
+        Log.i(TAG, "capture " + pkg + " windows=" + windowCount
+                + " targets=" + targetWindowCount + " rows=" + rows.size());
+        App.prefs(this).edit().putString("debug_windows", winDebug.toString()).apply();
+        if (rows.size() < 2) {
+            setNoCaptureDebug(pkg, windowCount, targetWindowCount, rows.size());
             return;
         }
-        if (rows.size() < 2) return;
 
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         if (screenWidth <= 0) screenWidth = 1080;
@@ -178,6 +214,19 @@ public class ChatReaderService extends AccessibilityService {
                 ImeService.onContextUpdated(pkg);
             }
         });
+    }
+
+    private void setNoCaptureDebug(String pkg, int windowCount, int targetWindowCount, int rowsCount) {
+        String s = "[" + App.appLabel(pkg) + "] 未抓到可用消息"
+                + "（windows=" + windowCount + ", targetRoots=" + targetWindowCount
+                + ", textNodes=" + rowsCount + "）\n"
+                + "请确认无障碍服务已开启，聊天窗口在前台，且该 App 的包名在无障碍配置里。";
+        App.prefs(this).edit()
+                .putString("debug_capture", s)
+                .putLong("debug_capture_ts", System.currentTimeMillis())
+                .putInt("debug_capture_count", rowsCount)
+                .putString("debug_capture_app", pkg)
+                .apply();
     }
 
     private void collect(AccessibilityNodeInfo node, List<Row> out, int depth) {
