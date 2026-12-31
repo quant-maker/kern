@@ -29,6 +29,11 @@ public final class PromptBuilder {
 
     public static String build(List<ChatStore.Msg> msgs, List<ChatStore.Example> examples, boolean thinking,
                                String styleId, String styleInstruction, String styleExamples) {
+        return chatMl(messages(msgs, examples, thinking, styleId, styleInstruction, styleExamples));
+    }
+
+    public static JSONArray messages(List<ChatStore.Msg> msgs, List<ChatStore.Example> examples, boolean thinking,
+                                     String styleId, String styleInstruction, String styleExamples) {
         if (msgs == null || msgs.isEmpty()) return null;
 
         styleInstruction = styleInstruction == null ? "" : styleInstruction.trim();
@@ -66,19 +71,33 @@ public final class PromptBuilder {
         }
 
         String preset = ReplyStyle.instruction(styleId);
-        StringBuilder p = new StringBuilder();
-        p.append("<|im_start|>system\n").append(SYSTEM);
-        if (!preset.isEmpty()) p.append("\n当前风格：").append(preset);
-        if (!styleInstruction.isEmpty()) p.append("\n我的额外要求：").append(styleInstruction);
-        p.append("<|im_end|>\n");
-        p.append("<|im_start|>user\n");
-        p.append("【聊天记录】\n").append(conv);
-        if (ex.length() > 0) p.append("\n【我过去的回复风格】\n").append(ex);
-        if (!styleExamples.isEmpty()) p.append("\n【我希望你参考的回复示例】\n").append(styleExamples);
-        p.append("\n请直接输出我现在可以发送的 3 条回复，每行一条：");
-        if (thinking) p.append("\n/no_think");
-        p.append("<|im_end|>\n<|im_start|>assistant\n");
-        return p.toString();
+        StringBuilder system = new StringBuilder(SYSTEM);
+        if (!preset.isEmpty()) system.append("\n当前风格：").append(preset);
+        if (!styleInstruction.isEmpty()) system.append("\n我的额外要求：").append(styleInstruction);
+        StringBuilder user = new StringBuilder("【聊天记录】\n").append(conv);
+        if (ex.length() > 0) user.append("\n【我过去的回复风格】\n").append(ex);
+        if (!styleExamples.isEmpty()) user.append("\n【我希望你参考的回复示例】\n").append(styleExamples);
+        user.append("\n请直接输出我现在可以发送的 3 条回复，每行一条：");
+        if (thinking) user.append("\n/no_think");
+        JSONArray messages = new JSONArray();
+        try {
+            messages.put(new JSONObject().put("role", "system").put("content", system.toString()));
+            messages.put(new JSONObject().put("role", "user").put("content", user.toString()));
+        } catch (org.json.JSONException e) {
+            throw new IllegalStateException("无法构建 API 请求", e);
+        }
+        return messages;
+    }
+
+    public static String chatMl(JSONArray messages) {
+        if (messages == null || messages.length() == 0) return null;
+        StringBuilder prompt = new StringBuilder();
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            prompt.append("<|im_start|>").append(message.optString("role")).append('\n')
+                    .append(message.optString("content")).append("<|im_end|>\n");
+        }
+        return prompt.append("<|im_start|>assistant\n").toString();
     }
 
     private static String lastMessages(String contextJson) {

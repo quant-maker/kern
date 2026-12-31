@@ -50,6 +50,65 @@ public class ChatReaderService extends AccessibilityService {
         if (s != null) s.schedule();
     }
 
+    /** Called only by a direct user send gesture in Kern. Never searches other apps. */
+    public static boolean sendMessage(String pkg, String expectedDraft) {
+        ChatReaderService service = instance;
+        if (service == null || !App.isTargetApp(pkg)
+                || !pkg.equals(App.getActiveImePackage())) return false;
+        try {
+            List<AccessibilityWindowInfo> windows = service.getWindows();
+            if (windows == null) return false;
+            for (AccessibilityWindowInfo window : windows) {
+                if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || root.getPackageName() == null
+                        || !pkg.contentEquals(root.getPackageName())) continue;
+                List<AccessibilityNodeInfo> editors = new ArrayList<>();
+                List<AccessibilityNodeInfo> senders = new ArrayList<>();
+                findSendControls(root, expectedDraft, editors, senders, 0, new int[]{0});
+                if (editors.size() != 1) continue;
+                Rect editor = new Rect();
+                editors.get(0).getBoundsInScreen(editor);
+                List<AccessibilityNodeInfo> adjacent = new ArrayList<>();
+                int tolerance = Math.round(72 * service.getResources().getDisplayMetrics().density);
+                for (AccessibilityNodeInfo sender : senders) {
+                    Rect bounds = new Rect();
+                    sender.getBoundsInScreen(bounds);
+                    if (Math.abs(bounds.centerY() - editor.centerY()) <= tolerance
+                            && bounds.left >= editor.centerX()) adjacent.add(sender);
+                }
+                if (adjacent.size() == 1) {
+                    return adjacent.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "send control unavailable");
+        }
+        return false;
+    }
+
+    private static void findSendControls(AccessibilityNodeInfo node, String draft,
+                                         List<AccessibilityNodeInfo> editors,
+                                         List<AccessibilityNodeInfo> senders, int depth, int[] visited) {
+        if (node == null || depth > 60 || ++visited[0] > 1200 || !node.isVisibleToUser()) return;
+        CharSequence text = node.getText();
+        CharSequence description = node.getContentDescription();
+        if (node.isEditable() && text != null && draft.equals(text.toString().trim())
+                && node.isEnabled()) editors.add(node);
+        String label = text == null || text.length() == 0
+                ? (description == null ? "" : description.toString().trim()) : text.toString().trim();
+        if (!node.isEditable() && ("发送".equals(label) || "发送消息".equals(label)
+                || "Send".equalsIgnoreCase(label) || "Send message".equalsIgnoreCase(label))) {
+            AccessibilityNodeInfo click = node;
+            for (int i = 0; i < 3 && click != null && !click.isClickable(); i++) click = click.getParent();
+            if (click != null && click.isClickable() && click.isEnabled()
+                    && click.isVisibleToUser() && !senders.contains(click)) senders.add(click);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            findSendControls(node.getChild(i), draft, editors, senders, depth + 1, visited);
+        }
+    }
+
     private void schedule() {
         main.removeCallbacks(doCapture);
         main.postDelayed(doCapture, 220);

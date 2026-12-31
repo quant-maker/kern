@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
@@ -66,6 +67,8 @@ public final class PinyinEngine {
     private String[] words = new String[0];
     private int[] freqs = new int[0];
     private final Set<String> syllables = new HashSet<>();
+    private final Set<String> syllablePrefixes = new HashSet<>();
+    private final Map<String, List<Word>> abbreviations = new HashMap<>();
     private int maxSyllableLength = 1;
     private volatile boolean ready = false;
 
@@ -147,6 +150,26 @@ public final class PinyinEngine {
                 }
             }
         }
+        for (String syllable : syllables) {
+            for (int end = 1; end <= syllable.length(); end++) {
+                syllablePrefixes.add(syllable.substring(0, end));
+            }
+        }
+        // Generated from the same dictionary; bounded lists keep IME lookup cheap.
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(context.getAssets().open("pinyin_abbrev.bin")), "UTF-8"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] fields = line.split("\t");
+                if (fields.length != 3) continue;
+                List<Word> list = abbreviations.get(fields[0]);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    abbreviations.put(fields[0], list);
+                }
+                list.add(new Word(fields[1], fields[0], Integer.parseInt(fields[2])));
+            }
+        }
         Log.i(TAG, "pinyin dictionary loaded: " + n + ", syllables=" + syllables.size());
     }
 
@@ -165,9 +188,49 @@ public final class PinyinEngine {
      */
     public List<Word> query(String input, final int limit) {
         if (!ready || input == null || input.isEmpty()) return Collections.emptyList();
-        final String s = input.trim();
+        final String s = input.trim().toLowerCase(Locale.ROOT).replace('ü', 'v');
         if (s.isEmpty()) return Collections.emptyList();
         final int max = Math.max(1, Math.min(limit, 24));
+
+        LinkedHashMap<String, Word> out = new LinkedHashMap<>();
+        if (s.matches("h{2,32}")) {
+            StringBuilder laugh = new StringBuilder();
+            for (int i = 0; i < s.length(); i++) laugh.append('哈');
+            out.put(laugh.toString(), new Word(laugh.toString(), s, 10000));
+        }
+        addWords(out, completeCandidates(s, max), max);
+
+        // While the last syllable is unfinished, complete the whole phrase if
+        // possible, then combine a decoded prefix with the unfinished syllable.
+        if (out.size() < max) addWords(out, lookupPrefix(s, max), max);
+        for (int split = s.length() - 1; split > 0 && out.size() < max; split--) {
+            String tail = s.substring(split);
+            if (!syllablePrefixes.contains(tail)) continue;
+            List<Word> heads = completeCandidates(s.substring(0, split), 4);
+            List<Word> tails = lookupPrefix(tail, 6);
+            for (Word head : heads) {
+                for (Word end : tails) {
+                    if (end.word.length() != 1) continue;
+                    addWords(out, Collections.singletonList(
+                            new Word(head.word + end.word, s, 1)), max);
+                }
+            }
+        }
+        // A typo must not erase the already decoded prefix. Selecting it only
+        // consumes that prefix, leaving the remaining spelling for correction.
+        if (out.isEmpty()) {
+            for (int split = s.length() - 1; split > 0; split--) {
+                List<Word> prefix = completeCandidates(s.substring(0, split), max);
+                if (!prefix.isEmpty()) {
+                    addWords(out, prefix, max);
+                    break;
+                }
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private List<Word> completeCandidates(String s, int max) {
 
         List<Word> exact = lookupExact(s, WORD_VARIANTS);
         boolean exactPriority = !exact.isEmpty() && exact.get(0).freq >= MIN_EXACT_PRIORITY_FREQ;
@@ -189,9 +252,40 @@ public final class PinyinEngine {
         }
 
         if (!exactPriority) addWords(out, exact, max);
+        List<Word> shortWords = abbreviations.get(s);
+        if (shortWords != null) addWords(out, shortWords, max);
         ArrayList<Word> result = new ArrayList<>(out.values());
         if (result.size() > max) return new ArrayList<>(result.subList(0, max));
         return result;
+    }
+
+    private List<Word> lookupPrefix(String prefix, int max) {
+        ArrayList<Word> matches = new ArrayList<>();
+        // Limit work for single-letter prefixes; top syllable completions and
+        // abbreviation entries cover them without scanning tens of thousands.
+        if (prefix.length() == 1) {
+            for (String syllable : syllables) {
+                if (syllable.startsWith(prefix)) {
+                    for (Word w : lookupExact(syllable, 3)) {
+                        if (w.word.length() == 1) matches.add(new Word(w.word, prefix, w.freq));
+                    }
+                }
+            }
+        } else {
+            int scanned = 0;
+            for (int i = lowerBound(prefix); i < pinyins.length
+                    && pinyins[i].startsWith(prefix) && scanned++ < 2048; i++) {
+                matches.add(new Word(words[i], prefix, freqs[i]));
+            }
+        }
+        Collections.sort(matches, new Comparator<Word>() {
+            @Override public int compare(Word a, Word b) {
+                int freq = Integer.compare(b.freq, a.freq);
+                return freq != 0 ? freq : a.word.compareTo(b.word);
+            }
+        });
+        if (matches.size() > max) return new ArrayList<>(matches.subList(0, max));
+        return matches;
     }
 
     private void addWords(LinkedHashMap<String, Word> out, List<Word> ws, int max) {

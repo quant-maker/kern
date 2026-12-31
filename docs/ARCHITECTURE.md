@@ -6,11 +6,11 @@
 
 1. 能像普通输入法一样打中英文；
 2. 自动拿到当前聊天的上下文；
-3. 用手机本地的 LLM 生成“我”的回复候选；
-4. 用户点选后才插入，绝不自动发送；
+3. 默认用手机本地 LLM，可选择第三方 OpenAI 兼容 API 生成“我”的回复候选；
+4. 用户轻点候选发送，长按放入聊天输入框编辑；
 5. 把（上下文，我的回复）沉淀成可导出的训练样本，形成持续学习闭环。
 
-没有采用“悬浮窗 / 辅助功能自动点击”这类外挂形态，因为用户要的是输入法，且外挂形态在聊天 App 里权限更重、误操作风险更高。
+主界面使用原生输入法。用户点击发送后，若编辑器动作无效，会使用已有无障碍服务查找当前目标 App、与完全匹配草稿相邻的唯一可见发送控件；不会从后台主动发送。
 
 ## 模块
 
@@ -19,8 +19,9 @@
 │                                                                    │
 │  ImeService (InputMethodService)                                   │
 │   ├─ KeyboardView       自绘 40 键；拼音/英文/符号/数字            │
-│   ├─ PinyinEngine       assets/pinyin_dict.bin，精确拼音词典（gzip）│
-│   ├─ 候选条 / AI 候选条 点选插入、换一批                          │
+│   ├─ PinyinEngine       整句词格 + 简拼索引 + 未完成音节候选        │
+│   ├─ 候选条 / AI 候选条 轻点发送、长按编辑                         │
+│   ├─ RemoteApi          可选 HTTPS OpenAI 兼容服务                  │
 │   └─ ReplyEngine ──JNI── llama.cpp (libkern_llama.so)            │
 │          ▲                    │                                     │
 │          │                    └─ GGUF (Qwen3-4B/1.7B Q4_K_M)       │
@@ -43,9 +44,9 @@
 
 - `ImeService` 继承 `InputMethodService`，`method.xml` 注册中/英两个 subtype。
 - `KeyboardView` 直接画键：4 行 QWERTY + 符号页 + 数字页。`canvas` 绘制比 40 个 Button 轻。
-- 拼音输入：按键追加到 `composing`，`setComposingText` 显示；`PinyinEngine.query(pinyin)` 精确匹配（二分查找）返回 top 24；候选条最多展示 24 个；点选 `commitText` 替换 composing。词典资产故意命名为 `.bin`（内部是 gzip），因为 aapt2 会把 `.gz` 自动解压并改名成 `.tsv`，曾导致加载失败；加载时按 gzip 魔数识别。
+- 拼音输入：`PinyinEngine.query` 使用完整词匹配、词格整句解码和首字母索引；末尾音节未完成时补全，无法补全时返回可转换前缀。`Word.pinyin` 表示实际消耗的拼写，`commitCandidate` 保留余下拼音继续输入。IME 最多展示 16 个候选，更新后滚回开头。词典及简拼索引为 gzip 内容、`.bin` 后缀；简拼索引由 `scripts/build_pinyin_abbrev.py` 从同一份词典生成。
 - 英文模式直接 `commitText`；Shift 只影响下一个字母。
-- “发送”键：如果编辑器声明了 `IME_ACTION_*` 就 `performEditorAction`，否则发送 Enter 键事件；是否真的发送由聊天 App 决定。用户也可以直接点 App 自己的发送按钮。
+- “发送”键与轻点推荐共用 `requestSend`：先请求编辑器发送；同一输入框仍保留原草稿时，尝试无障碍发送控件。读取失败不当作清空，文本未清空不报告成功。其他非聊天输入框保留标准编辑器动作或 Enter。
 - 密码/邮箱/隐私框（`IME_FLAG_NO_PERSONALIZED_LEARNING`）会禁用 AI 生成和学习记录。
 
 ### 2. 聊天上下文（无障碍）
@@ -54,12 +55,12 @@
 - 遍历 `getRootInActiveWindow()` 的文本/描述节点，跳过可编辑节点（输入框本身），过滤时间戳、按钮等噪声，按遍历顺序保留最后 40 条。
 - 分类“我/对方”：节点水平中心 > 屏幕宽度的 58% 视为“我”。这是启发式；不同 App 的左右留白不同。
 - 保存为当前 App 的 snapshot，替换旧快照；同时把本次抓取的前 16 条写进 `debug_capture`，在设置页“诊断”里可见。
-- 如果无障碍没有抓到文本（App 控件自绘/未暴露节点），用户可以复制聊天记录 → `ImeService.readClipboard()` 解析 `我：` / `对方：` 前缀，作为本次上下文。剪贴板内容不会落库。
-- 安全边界：无障碍只读、只保留在进程内/本机 SQLite；不调用网络。
+- 如果无障碍没有抓到文本，用户可复制聊天记录，`ClipboardContext` 按 App 累计至私有设置，`readClipboard()` 解析 `我：` / `对方：` 前缀；设置可清空。
+- 无障碍服务本身不调用网络；只在用户发送手势后尝试点击与该 App 草稿匹配的发送控件。
 
 ### 3. 生成
 
-`PromptBuilder.build` 生成 ChatML：
+`PromptBuilder.messages` 统一组装 system/user 消息；本地 `chatMl` 转为 ChatML，第三方 API 直接发送 messages 数组。双方使用相同预算与风格样本：
 
 ```
 <|im_start|>system
@@ -84,7 +85,8 @@
 - `ReplyEngine` 单线程队列 → `LlamaBridge.nativeGenerate`：`n_ctx=3072`，`n_batch=512` 分块喂 prompt，`top_k=40 / top_p=0.9 / temp=0.8 / repeat_penalty=1.12`，温度采样，流式回调。
 - `nativeGenerate` 做 UTF-8 边界缓冲，JNI 只把完整字符发给 Java；支持取消（原子标志 + `llama_sampler_sample` 间检查）。
 - 输出解析：去掉 `<think>`、`<|im_end|>`、行首编号/引号；取 3 行。解析失败时回退为按 `|` 切分或整段。
-- UI：AI 状态条（流式尾部预览）→ 3 个可点击卡片 + “换一批”。点卡片插入并记录 `accepted=1`。
+- UI：生成状态 → 3 个候选卡片；点击发送，长按放入聊天输入框。只有检测到最终文本发送后清空才记 `accepted=1`。再点「AI 回复」刷新候选，生成中再点则取消。
+- `RemoteApi` 使用 HTTPS `POST /chat/completions`，不跟随重定向，15 秒连接/60 秒读取超时，响应限制 1 MB；HTTP 错误只显示状态与通用说明。取消后使用序号丢弃过期回调。无真实 Key 的本地模拟测试覆盖请求、风格样本、错误和取消。
 
 ### 4. 上下文组装与 RAG
 
@@ -101,11 +103,11 @@
 
 手机端（现在）：
 
-- 每次“发送”时用 `getTextBeforeCursor` 捕获最终文本，存 `examples(context_json, reply, accepted, ts)`；
-- 每次点选 AI 候选时也记一条 `examples`；
+- 输入时保留输入前上下文；发送后检测同一输入框清空，用包含光标前后文本的最终草稿写 `examples`。读取失败、未完成拼音、Kern 删除不会直接记为发送；其他方式清空仍有启发式误判风险。
+- 未发送的候选和长按草稿不作为采纳样本；手写回复和编辑后的最终文本都进入 RAG，并关联原候选组；
 - 每次生成成功时存一组 `generations(context_json, candidates_json, selected_index, final_text, outcome, ts)`：
   - 候选组刚生成时 `outcome=pending`；
-  - 点选第 i 条后 `selected_index=i`、`outcome=selected`、`final_text=候选文本`；
+  - 点选第 i 条后暂存索引和候选文本；发送后才写 `outcome=selected`、`final_text=最终文本`；
   - 发送时若编辑框文本和选中候选不同，更新为 `outcome=edited`、`final_text=最终发送文本`；
   - 没选就换一批、切输入框或改发别的内容，记为 `outcome=ignored`；
   - 密码框/隐私框不会记录。
@@ -135,8 +137,9 @@
 
 - 无障碍服务配置 `packageNames` 限定 6 个包；没有全屏读屏权限。
 - `canTakeScreenshot="true"` 目前没有用到，后续 OCR 兜底时使用；若不想要可以在 `accessibility_config.xml` 里关掉。
-- 不自动发送；`ENTER` 只触发编辑器动作/回车。
-- 剪贴板读取仅用户点“✨ AI 回复”且无快照时进行，不落库。
+- 发送来自用户轻点候选或按发送键；无障碍发送查找限定目标 App、完全匹配草稿和相邻唯一控件。
+- 剪贴板默认在点“✨ AI 回复”且无快照时读取；可选打开键盘时自动累计，并有清空入口。
+- 第三方 API 默认关闭，启用时外发当前上下文和检索样本；设置页说明数据范围。本地 API 服务继续复用本地模型，不代理第三方 API。
 - 数据不加密（本机 App 私有目录 + SQLite）；如需要可加 SQLCipher，但会引入原生依赖。
 - 模型/软件许可：llama.cpp MIT；Qwen3 遵循其模型许可；词典来自 jieba/pypinyin 数据（MIT 许可的项目）。
 

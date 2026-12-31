@@ -14,6 +14,8 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -28,12 +30,7 @@ import java.util.concurrent.Executors;
 public class ImeService extends InputMethodService implements KeyboardView.Listener {
     private static final String TAG = "KernIme";
     private static final String WECHAT_PACKAGE = "com.tencent.mm";
-    public static final String PREF_SEND_ON_CANDIDATE = "send_on_candidate";
     private static volatile ImeService INSTANCE;
-
-    public static boolean sendOnCandidate(Context c) {
-        return App.prefs(c).getBoolean(PREF_SEND_ON_CANDIDATE, true);
-    }
 
     private ChatStore store;
     private PinyinEngine pinyin;
@@ -43,8 +40,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private LinearLayout aiBar;
     private LinearLayout candBar;
     private HorizontalScrollView aiScroll;
+    private HorizontalScrollView candScroll;
     private TextView btnAi;
-    private TextView btnSend;
     private TextView tvContext;
     private TextView aiStatusView;
     private KeyboardView keyboard;
@@ -57,7 +54,6 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private boolean generating = false;
     private boolean keyboardVisible = false;
     private boolean autoTried = false;
-    private boolean lastContextFromClipboard = false;
     private int genSeq = 0;
     private long pendingGenId = -1;
     private int pendingSelectedIndex = -1;
@@ -65,26 +61,36 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private String activeApp = "";
     private EditorInfo currentEditor;
     private String lastInputText = "";
-    private String lastAiInsertedText = null;
     private String lastCapturedManualText = "";
     private long lastCapturedManualTs = 0;
+    private String lastCapturedManualApp = "";
+    private String draftContextJson;
+    private boolean userDeleting;
+    private int editorSession;
+    private boolean sending;
 
     private final Runnable inputWatcher = new Runnable() {
         @Override
         public void run() {
             if (!keyboardVisible) return;
             String now = currentInputText();
+            if (now == null) {
+                main.postDelayed(this, 200);
+                return;
+            }
             if (!now.isEmpty()) {
-                if (lastAiInsertedText != null && !now.equals(lastAiInsertedText)) {
-                    lastAiInsertedText = null;
+                if (draftContextJson == null && composing.length() == 0) {
+                    draftContextJson = currentContextJson();
                 }
                 lastInputText = now;
             } else if (!lastInputText.isEmpty()) {
                 String sent = lastInputText;
                 lastInputText = "";
-                onInputCleared(sent);
+                if (!userDeleting && composing.length() == 0) onInputCleared(sent);
+                draftContextJson = null;
             }
-            main.postDelayed(this, 500);
+            userDeleting = false;
+            main.postDelayed(this, 200);
         }
     };
 
@@ -126,8 +132,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         aiBar = v.findViewById(R.id.aiBar);
         candBar = v.findViewById(R.id.candBar);
         aiScroll = v.findViewById(R.id.aiScroll);
+        candScroll = v.findViewById(R.id.candScroll);
         btnAi = v.findViewById(R.id.btnAi);
-        btnSend = v.findViewById(R.id.btnSend);
         tvContext = v.findViewById(R.id.tvContext);
         keyboard = v.findViewById(R.id.keyboard);
         keyboard.setListener(this);
@@ -138,14 +144,6 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 onAiClicked();
             }
         });
-        if (btnSend != null) {
-            btnSend.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    onSendClicked();
-                }
-            });
-        }
         TextView settings = v.findViewById(R.id.btnSettings);
         settings.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -162,6 +160,17 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        if (restarting && currentEditor != null && attribute != null
+                && currentEditor.fieldId == attribute.fieldId
+                && currentEditor.inputType == attribute.inputType
+                && currentEditor.imeOptions == attribute.imeOptions
+                && java.util.Objects.equals(currentEditor.packageName, attribute.packageName)) {
+            currentEditor = attribute;
+            return;
+        }
+        editorSession++;
+        sending = false;
+        draftContextJson = null;
         currentEditor = attribute;
         activeApp = attribute != null && attribute.packageName != null ? attribute.packageName : "";
         App.setActiveImePackage(activeApp);
@@ -170,7 +179,6 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         finalizePendingGeneration();
         main.removeCallbacks(inputWatcher);
         lastInputText = "";
-        lastAiInsertedText = null;
         composing.setLength(0);
         candidates.clear();
         shift = false;
@@ -189,8 +197,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         keyboardVisible = true;
         maybeMergeClipboardOnOpen();
         updateContextLabel();
-        lastInputText = currentInputText();
-        lastAiInsertedText = null;
+        String initial = currentInputText();
+        lastInputText = initial == null ? "" : initial;
         main.removeCallbacks(inputWatcher);
         main.postDelayed(inputWatcher, 500);
         main.removeCallbacks(autoRunnable);
@@ -204,7 +212,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         main.removeCallbacks(inputWatcher);
         if (keyboardVisible && !lastInputText.isEmpty()) {
             String now = currentInputText();
-            if (now.isEmpty()) {
+            if (now != null && now.isEmpty() && !userDeleting && composing.length() == 0) {
                 String sent = lastInputText;
                 lastInputText = "";
                 onInputCleared(sent);
@@ -228,6 +236,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     public void onDestroy() {
         INSTANCE = null;
         main.removeCallbacks(inputWatcher);
+        main.removeCallbacks(autoRunnable);
+        cancelGeneration();
         finalizePendingGeneration();
         if (io != null) io.shutdownNow();
         super.onDestroy();
@@ -297,15 +307,20 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     private String currentInputText() {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return "";
+        if (ic == null) return null;
         try {
+            ExtractedText extracted = ic.getExtractedText(new ExtractedTextRequest(), 0);
+            if (extracted != null && extracted.text != null && extracted.startOffset == 0) {
+                return extracted.text.toString().trim();
+            }
             CharSequence before = ic.getTextBeforeCursor(1200, 0);
             CharSequence after = ic.getTextAfterCursor(400, 0);
+            if (before == null || after == null) return null;
             String s = (before == null ? "" : before.toString())
                     + (after == null ? "" : after.toString());
             return s.trim();
         } catch (Throwable ignored) {
-            return "";
+            return null;
         }
     }
 
@@ -325,9 +340,12 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         String t = text.trim();
         if (t.isEmpty() || t.length() > 600) return;
         if (!App.isTargetApp(activeApp)) return;
-        if (requireChatContext && !hasChatContext()) return;
+        if (requireChatContext && !hasChatContext()
+                && (draftContextJson == null || "[]".equals(draftContextJson))) return;
         long now = System.currentTimeMillis();
-        if (t.equals(lastCapturedManualText) && now - lastCapturedManualTs < 2500) return;
+        if (activeApp.equals(lastCapturedManualApp) && t.equals(lastCapturedManualText)
+                && now - lastCapturedManualTs < 2500) return;
+        lastCapturedManualApp = activeApp;
         lastCapturedManualText = t;
         lastCapturedManualTs = now;
         recordExample(t);
@@ -339,12 +357,15 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     private void onInputCleared(String sent) {
         if (sent == null) return;
-        if (lastAiInsertedText != null && sent.equals(lastAiInsertedText)) {
-            lastAiInsertedText = null;
-            return;
-        }
-        lastAiInsertedText = null;
-        captureManualReply(sent, true);
+        captureManualReply(sent, !sending);
+        finalizeGenerationOnSend(sent);
+        sending = false;
+    }
+
+    private String currentContextJson() {
+        List<ChatStore.Msg> context = store.getSnapshot(activeApp);
+        if (context.isEmpty()) context = ClipboardContext.load(this, activeApp);
+        return ChatStore.snapshotJson(context);
     }
 
     private int resolveSendAction(EditorInfo info) {
@@ -381,27 +402,59 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         }
     }
 
-    private void onSendClicked() {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return;
-        if (composing.length() > 0) {
-            commitFirstIfComposing();
-            ic = getCurrentInputConnection();
-            if (ic == null) return;
+    /** A send request is learned only after the same editor is observed empty. */
+    private void requestSend() {
+        if (sending || isSensitive(currentEditor)) return;
+        if (composing.length() > 0) commitFirstIfComposing();
+        final String text = currentInputText();
+        if (text == null || text.isEmpty()) return;
+        final int session = editorSession;
+        final String app = activeApp;
+        lastInputText = text;
+        if (draftContextJson == null) draftContextJson = currentContextJson();
+        sending = true;
+        sendCurrentInput();
+        main.postDelayed(() -> {
+            if (session != editorSession || !app.equals(activeApp) || !sending) return;
+            String remaining = currentInputText();
+            if (text.equals(remaining)) {
+                // A number of chat apps acknowledge editor actions without sending.
+                // Click only a visible send control beside the exact matching draft.
+                ChatReaderService.sendMessage(app, text);
+            }
+        }, 280);
+        main.postDelayed(() -> {
+            if (session != editorSession || !sending) return;
+            String remaining = currentInputText();
+            if (remaining != null && remaining.isEmpty()) {
+                onInputCleared(text);
+                lastInputText = "";
+                draftContextJson = null;
+            } else if (text.equals(remaining)) {
+                toast("未能发送，内容已保留在输入框，可点聊天 App 的发送");
+            }
+            sending = false;
+        }, 1500);
+    }
+
+    private void rememberDraft() {
+        String text = currentInputText();
+        if (text == null) return;
+        lastInputText = text;
+        if (!text.isEmpty() && draftContextJson == null && composing.length() == 0) {
+            draftContextJson = currentContextJson();
         }
-        if (currentInputText().isEmpty()) {
-            toast("没有可发送的内容");
-            return;
-        }
-        String captured = null;
-        if (!isSensitive(currentEditor)) captured = recordTypedText(ic);
-        finalizeGenerationOnSend(captured);
-        if (sendCurrentInput()) {
-            lastInputText = "";
-            lastAiInsertedText = null;
-            toast("已请求发送");
-        } else {
-            toast("当前 App 不支持键盘发送，请点原 App 发送按钮");
+        if (text.isEmpty()) draftContextJson = null;
+    }
+
+    @Override
+    public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
+                                  int newSelEnd, int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+                candidatesStart, candidatesEnd);
+        if (composing.length() == 0) {
+            String text = currentInputText();
+            if (text != null && !text.isEmpty()) rememberDraft();
         }
     }
 
@@ -409,6 +462,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     public void onKey(String code) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        if (composing.length() == 0 && draftContextJson == null) draftContextJson = currentContextJson();
+        userDeleting = false;
         if (code.startsWith("sym:")) {
             commitSymbol(code.substring(4));
             return;
@@ -457,6 +512,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             } else {
                 String s = shift ? code.toUpperCase(Locale.ROOT) : code;
                 ic.commitText(s, 1);
+                rememberDraft();
                 if (shift) {
                     shift = false;
                     if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
@@ -489,6 +545,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private void renderCandidates() {
         if (candBar == null) return;
         candBar.removeAllViews();
+        if (candScroll != null) candScroll.scrollTo(0, 0);
         if (composing.length() == 0) return;
         if (!pinyin.isReady()) {
             addCandHint("拼音词典加载中…");
@@ -532,9 +589,17 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private void commitCandidate(PinyinEngine.Word w) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        int consumed = Math.min(w.pinyin.length(), composing.length());
+        String remaining = composing.substring(consumed);
         composing.setLength(0);
         candidates.clear();
         ic.commitText(w.word, 1);
+        ic.finishComposingText();
+        if (!remaining.isEmpty()) {
+            composing.append(remaining);
+            updateComposing();
+        }
+        rememberDraft();
         if (shift) {
             shift = false;
             if (keyboard != null) keyboard.setState(keyboard.getKeyboardLayout(), false, cnMode ? "中" : "英");
@@ -554,6 +619,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             candidates.clear();
             ic.commitText(raw, 1);
             renderCandidates();
+            rememberDraft();
         }
     }
 
@@ -567,16 +633,24 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         composing.setLength(0);
         candidates.clear();
         renderCandidates();
+        userDeleting = true;
+        rememberDraft();
     }
 
     private void doDelete() {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        userDeleting = true;
         if (composing.length() > 0) {
             composing.deleteCharAt(composing.length() - 1);
             updateComposing();
+            rememberDraft();
         } else {
-            ic.deleteSurroundingText(1, 0);
+            userDeleting = true;
+            CharSequence selected = ic.getSelectedText(0);
+            if (selected != null && selected.length() > 0) ic.commitText("", 1);
+            else ic.deleteSurroundingText(1, 0);
+            rememberDraft();
         }
     }
 
@@ -587,25 +661,23 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             commitFirstIfComposing();
         } else {
             ic.commitText(" ", 1);
+            rememberDraft();
         }
     }
 
     private void doEnter() {
+        if (App.isTargetApp(activeApp) && !isSensitive(currentEditor)) {
+            requestSend();
+            return;
+        }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (composing.length() > 0) commitFirstIfComposing();
-        ic = getCurrentInputConnection();
-        if (ic == null) return;
-        String sentText = null;
-        if (!isSensitive(currentEditor)) sentText = recordTypedText(ic);
-        finalizeGenerationOnSend(sentText);
-        int action = currentEditor != null ? (currentEditor.imeOptions & EditorInfo.IME_MASK_ACTION)
-                : EditorInfo.IME_ACTION_UNSPECIFIED;
+        int action = currentEditor == null ? EditorInfo.IME_ACTION_UNSPECIFIED
+                : currentEditor.imeOptions & EditorInfo.IME_MASK_ACTION;
         if (action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NONE) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
-        } else {
-            ic.performEditorAction(action);
-        }
+        } else ic.performEditorAction(action);
     }
 
     private void commitPunctuation(String cn, String en) {
@@ -617,6 +689,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (ic == null) return;
         }
         ic.commitText(cnMode ? cn : en, 1);
+        rememberDraft();
     }
 
     private void commitSymbol(String s) {
@@ -628,30 +701,13 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (ic == null) return;
         }
         ic.commitText(s, 1);
+        rememberDraft();
         if (keyboard != null) keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
-    }
-
-    private String recordTypedText(InputConnection ic) {
-        try {
-            CharSequence cs = ic.getTextBeforeCursor(800, 0);
-            if (cs == null) return null;
-            String text = cs.toString().trim();
-            if (text.isEmpty() || text.length() > 600) return null;
-            if (lastAiInsertedText == null || !lastAiInsertedText.equals(text)) {
-                captureManualReply(text, false);
-            }
-            return text;
-        } catch (Throwable e) {
-            Log.w(TAG, "recordTypedText", e);
-            return null;
-        }
     }
 
     private void recordExample(String reply) {
         if (!App.isTargetApp(activeApp)) return;
-        List<ChatStore.Msg> snap = store.getSnapshot(activeApp);
-        if (snap.isEmpty()) snap = ClipboardContext.load(this, activeApp);
-        final String ctx = ChatStore.snapshotJson(snap);
+        final String ctx = draftContextJson != null ? draftContextJson : currentContextJson();
         final String app = activeApp;
         final String text = reply;
         io.execute(new Runnable() {
@@ -662,7 +718,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         });
     }
 
-    /** Close a candidate group that was not sent; unselected groups become negatives. */
+    /** Close an unsent group without creating a positive training example. */
     private void finalizePendingGeneration() {
         long id = pendingGenId;
         if (id < 0) return;
@@ -670,10 +726,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         pendingGenId = -1;
         pendingSelectedIndex = -1;
         pendingSelectedText = null;
-        if (selected < 0) {
-            store.updateGeneration(id, -1, null, "ignored");
-        }
-        // a selected candidate was already persisted as "selected" when inserted
+        store.updateGeneration(id, selected, null, "ignored");
     }
 
     /** On send, distinguish "accepted as-is" from "edited after inserting". */
@@ -712,6 +765,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (!generating) return;
         generating = false;
         ReplyEngine.get().cancel();
+        RemoteApi.cancel();
         if (btnAi != null) btnAi.setText("✨ AI 回复");
     }
 
@@ -720,16 +774,16 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (userTriggered) showAiStatus("密码或隐私输入框不使用 AI 回复");
             return;
         }
-        // any previous candidate group is now closed: selected stays selected,
-        // unselected becomes an "ignored" negative example
+        // Close the previous group without treating an unsent draft as accepted.
         finalizePendingGeneration();
+        final boolean remote = RemoteApi.enabled(this);
         String id = ModelManager.defaultModelId(this);
         String path = ModelManager.resolvePath(this, id);
-        if (path == null) {
+        if (!remote && path == null) {
             if (userTriggered) showAiStatus("还没有模型：点右上角 ⚙ 下载");
             return;
         }
-        if (ReplyEngine.get().isBusy()) {
+        if (!remote && ReplyEngine.get().isBusy()) {
             if (userTriggered) showAiStatus("上一轮还在收尾，稍等一下");
             return;
         }
@@ -744,7 +798,6 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 fromClipboard = true;
             }
         }
-        lastContextFromClipboard = fromClipboard;
         if (msgs.isEmpty()) {
             if (userTriggered) showAiStatus("没读到聊天记录：在「Kern」里开启无障碍，或先复制聊天记录");
             return;
@@ -755,28 +808,29 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         }
         final String contextJson = ChatStore.snapshotJson(msgs);
         List<ChatStore.Example> examples = store.similarExamples(activeApp, contextJson, 3, 80);
-        boolean thinking = ModelManager.isThinking(id);
-        final String prompt = PromptBuilder.build(msgs, examples, thinking,
+        boolean thinking = !remote && ModelManager.isThinking(id);
+        final org.json.JSONArray messages = PromptBuilder.messages(msgs, examples, thinking,
                 ReplyStyle.current(this),
                 App.prefs(this).getString(ReplyStyle.PREF_INSTRUCTION, ""),
                 App.prefs(this).getString(ReplyStyle.PREF_EXAMPLES, ""));
+        final String prompt = PromptBuilder.chatMl(messages);
         if (prompt == null) {
             if (userTriggered) showAiStatus("上下文为空");
             return;
         }
         final int seq = ++genSeq;
         generating = true;
-        if (btnAi != null) btnAi.setText("取消");
-        showAiStatus(ReplyEngine.get().isLoadedFor(path) ? "正在思考…" : "正在加载模型，首次会慢一些…");
-        ReplyEngine.get().submit(path, prompt, 220, 0.8f, App.contextSize(this), App.threadCount(this),
-                new ReplyEngine.Listener() {
+        if (btnAi != null) btnAi.setText("生成中…");
+        showAiStatus(remote ? "正在请求第三方 API…" :
+                ReplyEngine.get().isLoadedFor(path) ? "正在思考…" : "正在加载模型，首次会慢一些…");
+        ReplyEngine.Listener listener = new ReplyEngine.Listener() {
                     @Override
                     public void onStart() {
                         main.post(new Runnable() {
                             @Override
                             public void run() {
                                 if (seq == genSeq && generating) {
-                                    setAiStatus(ReplyEngine.get().isLoadedFor(ModelManager.resolvePath(
+                                    setAiStatus(remote ? "正在请求第三方 API…" : ReplyEngine.get().isLoadedFor(ModelManager.resolvePath(
                                             ImeService.this, ModelManager.defaultModelId(ImeService.this)))
                                             ? "正在思考…" : "正在加载模型，首次会慢一些…");
                                 }
@@ -850,7 +904,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                             }
                         });
                     }
-                });
+                };
+        if (remote) RemoteApi.submit(this, messages, listener);
+        else ReplyEngine.get().submit(path, prompt, 220, 0.8f,
+                App.contextSize(this), App.threadCount(this), listener);
     }
 
     private List<ChatStore.Msg> readClipboard() {
@@ -963,21 +1020,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             });
             aiBar.addView(tv);
         }
-        TextView again = new TextView(this);
-        again.setText("换一批");
-        again.setTextSize(13);
-        again.setTextColor(0xFF5B5BD6);
-        again.setBackgroundResource(R.drawable.bg_chip);
-        again.setPadding(dp(12), dp(8), dp(12), dp(8));
-        again.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                if (!generating) generate(true);
-            }
-        });
-        aiBar.addView(again);
         TextView hint = new TextView(this);
-        hint.setText(sendOnCandidate(this) ? "轻点发送 · 长按编辑" : "轻点插入 · 长按编辑");
+        hint.setText("轻点发送 · 长按编辑");
         hint.setTextSize(11);
         hint.setTextColor(0xFF9AA1AF);
         hint.setPadding(dp(8), dp(8), dp(4), dp(8));
@@ -987,43 +1031,44 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     private void insertAi(String text, int index, boolean wantSend) {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return;
+        if (ic == null || sending || isSensitive(currentEditor)) return;
+        if (draftContextJson == null) draftContextJson = currentContextJson();
+        // Treat a recommendation as a complete draft, replacing any old draft.
+        // ExtractedText offsets are absolute only when startOffset is zero.
+        ic.beginBatchEdit();
         if (composing.length() > 0) {
             ic.setComposingText("", 1);
+            ic.finishComposingText();
             composing.setLength(0);
             candidates.clear();
             renderCandidates();
         }
-        ic.commitText(text, 1);
-        String inserted = currentInputText();
-        if (inserted.isEmpty()) inserted = text;
-        lastInputText = inserted;
-        lastAiInsertedText = inserted;
-        if (pendingGenId >= 0) {
-            store.updateGeneration(pendingGenId, index, text, "selected");
-            pendingSelectedIndex = index;
-            pendingSelectedText = text;
-        }
-        clearAiBar();
-        if (wantSend && sendOnCandidate(this)) {
-            boolean sent = sendCurrentInput();
-            if (sent) {
-                recordExample(inserted);
-                if (lastContextFromClipboard) {
-                    ClipboardContext.appendMine(this, activeApp, inserted);
-                    updateContextLabel();
-                }
-                toast("已请求发送");
-            } else {
-                lastAiInsertedText = null;
-                toast("已插入；当前 App 不支持键盘发送，请点原 App 发送按钮");
-            }
+        ExtractedText extracted = ic.getExtractedText(new ExtractedTextRequest(), 0);
+        if (extracted != null && extracted.text != null && extracted.startOffset == 0) {
+            ic.setSelection(0, extracted.text.length());
         } else {
-            // Long-press (or send-on-tap disabled): insert for editing.
-            // Do not record the original candidate; the final sent text is
-            // captured as a style sample when the input box clears.
-            lastAiInsertedText = null;
+            CharSequence before = ic.getTextBeforeCursor(10000, 0);
+            CharSequence after = ic.getTextAfterCursor(10000, 0);
+            if (before == null || after == null) {
+                ic.endBatchEdit();
+                toast("暂时无法读取输入框，请重新点一下聊天输入框");
+                return;
+            }
+            ic.deleteSurroundingText(before.length(), after.length());
         }
+        boolean inserted = ic.commitText(text, 1);
+        ic.finishComposingText();
+        ic.endBatchEdit();
+        if (!inserted) {
+            toast("插入失败，请重新点一下聊天输入框");
+            return;
+        }
+        pendingSelectedIndex = index;
+        pendingSelectedText = text;
+        lastInputText = text;
+        clearAiBar();
+        if (wantSend) requestSend();
+        // Long-press leaves the full draft in the chat editor for normal editing.
     }
 
     private void toast(String s) {

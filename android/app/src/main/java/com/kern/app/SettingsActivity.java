@@ -49,6 +49,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class SettingsActivity extends Activity {
     private static final int REQ_EXPORT = 41;
@@ -60,11 +62,18 @@ public class SettingsActivity extends Activity {
     private static final int ACCENT = 0xFF5B5BD6;
 
     private LinearLayout root;
+    private LinearLayout homePage;
+    private final Map<String, LinearLayout> pages = new LinkedHashMap<>();
+    private String currentPage = "";
+    private ScrollView scroll;
+    private EditText remoteBaseEdit, remoteKeyEdit, remoteModelEdit;
+    private CheckBox remoteCheck;
+    private TextView remoteStatus;
     private LinearLayout modelContainer;
     private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
             tvApiBase, tvApiKey, tvApiModel, tvStyle, tvClipCtx;
     private EditText styleInstructionEdit, styleExamplesEdit;
-    private CheckBox autoCheck, rerankCheck, rerankLowerCheck, clipAutoCheck, sendOnCandidateCheck;
+    private CheckBox autoCheck, rerankCheck, rerankLowerCheck, clipAutoCheck;
     private ExecutorService io;
     private Handler main;
     private final Runnable refreshTask = new Runnable() {
@@ -81,6 +90,7 @@ public class SettingsActivity extends Activity {
         main = new Handler(Looper.getMainLooper());
 
         ScrollView sv = new ScrollView(this);
+        scroll = sv;
         sv.setFillViewport(true);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -90,18 +100,69 @@ public class SettingsActivity extends Activity {
         setContentView(sv);
 
         buildHeader();
-        buildSetup();
-        buildModels();
-        buildReranker();
-        buildReplyStyle();
-        buildSendSettings();
-        buildContextManagement();
-        buildLocalApi();
-        buildLearning();
-        buildStorage();
-        buildDiagnostics();
+        homePage = new LinearLayout(this);
+        homePage.setOrientation(LinearLayout.VERTICAL);
+        root.addView(homePage);
+        buildPage("setup", "启用与权限", "输入法启用、切换和聊天读取权限", () -> buildSetup());
+        buildPage("remote", "第三方 API", "接入 OpenAI 兼容服务，切换本地 / API 回复", () -> buildRemoteApi());
+        buildPage("models", "本地模型", "下载、导入和切换 GGUF 模型", () -> buildModels());
+        buildPage("style", "回复风格与操作", "语气、个人要求、点击发送与长按编辑", () -> {
+            buildReplyStyle();
+            buildSendSettings();
+        });
+        buildPage("learning", "记忆与学习", "自动推荐、手动回复学习、上下文和样本导出", () -> {
+            buildLearning();
+            buildContextManagement();
+        });
+        buildPage("advanced", "高级设置", "候选重排、本地 API 服务、诊断和数据清理", () -> {
+            buildReranker();
+            buildLocalApi();
+            buildDiagnostics();
+            buildStorage();
+        });
         buildFooter();
+        showPage(savedInstanceState == null ? "" : savedInstanceState.getString("settings_page", ""));
         refreshAll();
+    }
+
+    private void buildPage(String id, String title, String subtitle, Runnable build) {
+        LinearLayout outer = root;
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setVisibility(View.GONE);
+        outer.addView(page);
+        pages.put(id, page);
+        root = page;
+        LinearLayout back = new LinearLayout(this);
+        addChip(back, "‹ 返回设置", () -> showPage(""));
+        page.addView(back);
+        build.run();
+        root = homePage;
+        LinearLayout entry = card(title + "  ›");
+        TextView description = tv(subtitle, 13, MUTED, false);
+        description.setPadding(0, dp(3), 0, dp(10));
+        entry.addView(description);
+        entry.setOnClickListener(v -> showPage(id));
+        root = outer;
+    }
+
+    private void showPage(String id) {
+        currentPage = pages.containsKey(id) ? id : "";
+        homePage.setVisibility(currentPage.isEmpty() ? View.VISIBLE : View.GONE);
+        for (Map.Entry<String, LinearLayout> page : pages.entrySet()) {
+            page.getValue().setVisibility(page.getKey().equals(currentPage) ? View.VISIBLE : View.GONE);
+        }
+        scroll.post(() -> scroll.scrollTo(0, 0));
+    }
+
+    @Override public void onBackPressed() {
+        if (!currentPage.isEmpty()) showPage("");
+        else super.onBackPressed();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("settings_page", currentPage);
+        super.onSaveInstanceState(state);
     }
 
     @Override
@@ -126,9 +187,76 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("Kern", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 AI · 0.4.2 · 聊天内容不离开手机", 13, MUTED, false);
+        TextView sub = tv("本地 AI · 0.5.0 · 支持自选第三方 API", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
+    }
+
+    private void buildRemoteApi() {
+        LinearLayout card = card("第三方 API · OpenAI 兼容");
+        TextView note = tv("支持提供 /chat/completions 的 OpenAI 兼容服务。启用后，生成回复所需的聊天上下文、风格要求和检索到的历史回复样本会发送至你配置的服务；本地模式默认不发送。", 13, MUTED, false);
+        note.setLineSpacing(dp(3), 1f);
+        card.addView(note);
+        SharedPreferences prefs = App.prefs(this);
+        remoteBaseEdit = apiField(card, "Base URL（包含 /v1 等服务前缀）",
+                "https://api.example.com/v1", prefs.getString(RemoteApi.BASE, ""), false);
+        remoteKeyEdit = apiField(card, "API Key", "填写服务商提供的 Key",
+                prefs.getString(RemoteApi.KEY, ""), true);
+        remoteModelEdit = apiField(card, "Model", "服务商的模型 ID",
+                prefs.getString(RemoteApi.MODEL, ""), false);
+        remoteCheck = new CheckBox(this);
+        remoteCheck.setText("使用第三方 API 生成键盘回复");
+        remoteCheck.setChecked(RemoteApi.enabled(this));
+        card.addView(remoteCheck);
+        remoteStatus = tv("", 13, MUTED, false);
+        remoteStatus.setPadding(0, dp(6), 0, dp(8));
+        card.addView(remoteStatus);
+        LinearLayout actions = new LinearLayout(this);
+        addChip(actions, "保存并应用", () -> {
+            String base = remoteBaseEdit.getText().toString().trim();
+            String model = remoteModelEdit.getText().toString().trim();
+            String key = remoteKeyEdit.getText().toString().trim();
+            boolean enabled = remoteCheck.isChecked();
+            String error = RemoteApi.validationError(base, model);
+            if (enabled && error != null) {
+                toast(error);
+                return;
+            }
+            if (key.indexOf('\r') >= 0 || key.indexOf('\n') >= 0) {
+                toast("API Key 不能包含换行");
+                return;
+            }
+            App.prefs(this).edit().putString(RemoteApi.BASE, base)
+                    .putString(RemoteApi.KEY, key)
+                    .putString(RemoteApi.MODEL, model).putBoolean(RemoteApi.ENABLED, enabled).apply();
+            refreshRemoteApi();
+            toast(enabled ? "已切换为第三方 API" : "已切换为本地模型");
+        });
+        card.addView(actions);
+        refreshRemoteApi();
+    }
+
+    private EditText apiField(LinearLayout card, String label, String hint, String value, boolean secret) {
+        TextView title = tv(label, 13, TEXT, true);
+        title.setPadding(0, dp(12), 0, dp(2));
+        card.addView(title);
+        EditText edit = new EditText(this);
+        edit.setSingleLine(true);
+        edit.setTextSize(14);
+        edit.setHint(hint);
+        edit.setInputType(InputType.TYPE_CLASS_TEXT | (secret
+                ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_URI));
+        edit.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        edit.setSaveEnabled(!secret);
+        edit.setText(value);
+        card.addView(edit, new LinearLayout.LayoutParams(-1, -2));
+        return edit;
+    }
+
+    private void refreshRemoteApi() {
+        if (remoteStatus != null) remoteStatus.setText(RemoteApi.enabled(this)
+                ? "当前使用：第三方 API · " + App.prefs(this).getString(RemoteApi.MODEL, "")
+                : "当前使用：本地模型");
     }
 
     private void buildSetup() {
@@ -166,7 +294,7 @@ public class SettingsActivity extends Activity {
             }
         });
 
-        TextView tip = tv("用法：打开微信/小红书/抖音/飞书/Soul 的聊天窗口 → 调出Kern键盘 → 键盘上方会自动出现 AI 候选，点一条即插入输入框。\n" +
+        TextView tip = tv("用法：打开微信/QQ/小红书/抖音/飞书/Soul 的聊天窗口 → 调出Kern键盘 → 轻点 AI 候选发送，长按放入输入框编辑。\n" +
                 "如果自动读取不生效，先长按复制对方的消息，再点键盘上的「✨ AI 回复」。", 13, MUTED, false);
         tip.setLineSpacing(dp(3), 1f);
         tip.setPadding(0, dp(10), 0, dp(2));
@@ -363,31 +491,12 @@ public class SettingsActivity extends Activity {
     }
 
     private void buildSendSettings() {
-        LinearLayout card = card("发送");
-        sendOnCandidateCheck = new CheckBox(this);
-        sendOnCandidateCheck.setText("轻点 AI 候选直接发送（长按编辑）");
-        sendOnCandidateCheck.setTextSize(14);
-        sendOnCandidateCheck.setTextColor(TEXT);
-        sendOnCandidateCheck.setPadding(0, dp(4), 0, dp(4));
-        sendOnCandidateCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                App.prefs(SettingsActivity.this).edit()
-                        .putBoolean(ImeService.PREF_SEND_ON_CANDIDATE, isChecked).apply();
-            }
-        });
-        card.addView(sendOnCandidateCheck);
-
-        TextView note = tv("轻点候选会插入并立即请求发送；长按候选始终只插入供编辑，不自动发送。你编辑后或重新输入的最终发送文本会作为 RAG 风格样本。微信即使把输入框声明为 DONE，也会尝试显式 IME_ACTION_SEND；某个 App 不接受时只插入文本并提示。关闭本开关后，轻点候选也只插入，可再按键盘「发送」或原 App 的发送按钮。", 12, MUTED, false);
-        note.setLineSpacing(dp(2), 1f);
-        note.setPadding(0, 0, 0, dp(6));
+        LinearLayout card = card("推荐回复操作");
+        TextView note = tv("轻点推荐句直接发送；长按放入聊天输入框编辑。\n" +
+                "也可以忽略推荐，自己输入后用键盘发送键或聊天 App 的发送按钮发送。\n" +
+                "Kern 会记住最终发送的回复，作为以后生成的风格参考。", 14, TEXT, false);
+        note.setLineSpacing(dp(4), 1f);
         card.addView(note);
-    }
-
-    private void refreshSendSettings() {
-        if (sendOnCandidateCheck != null) {
-            sendOnCandidateCheck.setChecked(ImeService.sendOnCandidate(this));
-        }
     }
 
     private void buildContextManagement() {
@@ -514,7 +623,7 @@ public class SettingsActivity extends Activity {
         tvLearnCount.setPadding(0, dp(6), 0, dp(4));
         card.addView(tvLearnCount);
 
-        TextView note = tv("每次发送的消息、你点选的 AI 候选都会记为「上下文 → 我的回复」样本；每次生成的 3 条候选会作为一组记录（选中/改写/忽略），用于训练重排器或做 DPO。全部保存在本机 SQLite。\n" +
+        TextView note = tv("你自己输入的回复、编辑后的回复，以及直接采用的 AI 回复，在输入框发送后清空时记为「上下文 → 我的回复」样本，后续生成会检索相似样本作为参考。未发送的草稿不作为采纳样本。候选组分别记录选中、改写或忽略。全部保存在本机 SQLite。\n" +
                 "导出 JSONL 后可以在电脑上做 LoRA / 重排器训练，再把新 GGUF/适配器导回手机。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(8));
@@ -603,7 +712,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void buildFooter() {
-        TextView footer = tv("隐私：只有下载模型时会联网；聊天内容、输入内容和生成的候选都在本机处理。\n" +
+        TextView footer = tv("隐私：默认使用本地模型；启用第三方 API 后，回复所需的上下文和风格样本会发往你配置的服务。\n" +
                 "无障碍服务只读取上面列出的 6 个聊天 App 的当前窗口文字，并在你使用Kern键盘时读取。\n" +
                 "本版本由 GitHub Actions 构建。", 12, MUTED, false);
         footer.setLineSpacing(dp(2), 1f);
@@ -695,9 +804,9 @@ public class SettingsActivity extends Activity {
         renderModels();
         refreshRerank();
         refreshReplyStyle();
-        refreshSendSettings();
         refreshClipContext();
         refreshLocalApi();
+        refreshRemoteApi();
         refreshStorage();
         tvLearnCount.setText("已记录 " + storeCount() + " 条样本 / " + storeGenerationCount() + " 组候选");
         autoCheck.setChecked(App.autoSuggest(this));
@@ -999,6 +1108,7 @@ public class SettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
         ReplyEngine.get().reset();
+        RemoteApi.cancel();
         Reranker.reset();
         io.execute(new Runnable() {
             @Override
@@ -1013,6 +1123,10 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void run() {
                         toast("已清除全部本地数据；若要彻底清空，请现在卸载 App");
+                        if (remoteBaseEdit != null) remoteBaseEdit.setText("");
+                        if (remoteKeyEdit != null) remoteKeyEdit.setText("");
+                        if (remoteModelEdit != null) remoteModelEdit.setText("");
+                        if (remoteCheck != null) remoteCheck.setChecked(false);
                         refreshAll();
                     }
                 });
