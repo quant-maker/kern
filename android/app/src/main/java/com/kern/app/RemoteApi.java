@@ -19,6 +19,20 @@ public final class RemoteApi {
     public static final String BASE = "remote_base";
     public static final String KEY = "remote_key";
     public static final String MODEL = "remote_model";
+
+    public static final class ProviderPreset {
+        public final String name, base;
+        ProviderPreset(String name, String base) { this.name = name; this.base = base; }
+    }
+
+    public static final ProviderPreset[] PROVIDERS = {
+            new ProviderPreset("DeepSeek", "https://api.deepseek.com/v1"),
+            new ProviderPreset("通义千问（北京）", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+            new ProviderPreset("月之暗面 Moonshot（中国）", "https://api.moonshot.cn/v1"),
+            new ProviderPreset("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4"),
+            new ProviderPreset("硅基流动（中国）", "https://api.siliconflow.cn/v1"),
+            new ProviderPreset("OpenAI", "https://api.openai.com/v1")
+    };
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static int sequence;
     private static HttpURLConnection active;

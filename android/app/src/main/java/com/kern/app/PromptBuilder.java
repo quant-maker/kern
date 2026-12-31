@@ -62,8 +62,8 @@ public final class PromptBuilder {
             for (ChatStore.Example e : examples) {
                 if (used >= 2) break;
                 String ctx = lastMessages(e.contextJson);
-                if (ctx.isEmpty()) continue;
-                String line = "对话：" + ctx + "\n我：" + clip(e.reply, 120) + "\n";
+                String line = ctx.isEmpty() ? "我曾发送：" + clip(e.reply, 120) + "\n"
+                        : "对话：" + ctx + "\n我：" + clip(e.reply, 120) + "\n";
                 if (ex.length() + line.length() > ragBudget) break;
                 ex.append(line);
                 used++;

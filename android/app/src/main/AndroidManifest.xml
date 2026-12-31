@@ -26,6 +26,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".ContextActivity" android:exported="false" android:label="当前会话上下文" />
+        <activity android:name=".ExportPreviewActivity" android:exported="false" android:label="学习数据预览与导出" />
+
         <service
             android:name=".ImeService"
             android:exported="true"

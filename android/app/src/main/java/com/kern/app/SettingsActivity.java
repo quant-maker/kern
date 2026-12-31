@@ -9,7 +9,6 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -35,12 +34,9 @@ import android.widget.Toast;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -53,9 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class SettingsActivity extends Activity {
-    private static final int REQ_EXPORT = 41;
     private static final int REQ_IMPORT = 42;
-    private static final int REQ_EXPORT_GEN = 43;
     private static final int REQ_IMPORT_RERANK = 44;
     private static final int TEXT = 0xFF1D2230;
     private static final int MUTED = 0xFF6B7280;
@@ -67,13 +61,14 @@ public class SettingsActivity extends Activity {
     private String currentPage = "";
     private ScrollView scroll;
     private EditText remoteBaseEdit, remoteKeyEdit, remoteModelEdit;
+    private String remoteEditingBase = "";
     private CheckBox remoteCheck;
     private TextView remoteStatus;
     private LinearLayout modelContainer;
     private TextView tvIme, tvPicker, tvA11y, tvLearnCount, tvDiag, tvRerank, tvStorage, tvLocalApi,
             tvApiBase, tvApiKey, tvApiModel, tvStyle, tvClipCtx;
     private EditText styleInstructionEdit, styleExamplesEdit;
-    private CheckBox autoCheck, rerankCheck, rerankLowerCheck, clipAutoCheck;
+    private CheckBox autoCheck, rerankCheck, rerankLowerCheck;
     private ExecutorService io;
     private Handler main;
     private final Runnable refreshTask = new Runnable() {
@@ -187,7 +182,7 @@ public class SettingsActivity extends Activity {
     private void buildHeader() {
         TextView title = tv("Kern", 30, TEXT, true);
         root.addView(title);
-        TextView sub = tv("本地 AI · 0.5.0 · 支持自选第三方 API", 13, MUTED, false);
+        TextView sub = tv("本地 AI · 0.6.0 · 支持自选第三方 API", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, dp(18));
         root.addView(sub);
     }
@@ -197,13 +192,23 @@ public class SettingsActivity extends Activity {
         TextView note = tv("支持提供 /chat/completions 的 OpenAI 兼容服务。启用后，生成回复所需的聊天上下文、风格要求和检索到的历史回复样本会发送至你配置的服务；本地模式默认不发送。", 13, MUTED, false);
         note.setLineSpacing(dp(3), 1f);
         card.addView(note);
-        SharedPreferences prefs = App.prefs(this);
+        ApiProfiles.Config saved = ApiProfiles.active(this);
+        remoteEditingBase = saved.base;
+        LinearLayout presets = new LinearLayout(this);
+        addChip(presets, "选择常用服务商", this::chooseApiProvider);
+        card.addView(presets);
+        TextView presetTip = tv("选服务商自动填入地址，并带回该服务已保存的 Key 和 Model。配置保存在本机，正常覆盖升级会保留；点「保存并应用」后切换生效。也支持自定义地址。", 12, MUTED, false);
+        presetTip.setPadding(0, dp(6), 0, 0);
+        card.addView(presetTip);
         remoteBaseEdit = apiField(card, "Base URL（包含 /v1 等服务前缀）",
-                "https://api.example.com/v1", prefs.getString(RemoteApi.BASE, ""), false);
+                "https://api.example.com/v1", saved.base, false);
         remoteKeyEdit = apiField(card, "API Key", "填写服务商提供的 Key",
-                prefs.getString(RemoteApi.KEY, ""), true);
+                saved.key, true);
         remoteModelEdit = apiField(card, "Model", "服务商的模型 ID",
-                prefs.getString(RemoteApi.MODEL, ""), false);
+                saved.model, false);
+        remoteBaseEdit.setOnFocusChangeListener((view, focused) -> {
+            if (!focused) reconcileApiProfile();
+        });
         remoteCheck = new CheckBox(this);
         remoteCheck.setText("使用第三方 API 生成键盘回复");
         remoteCheck.setChecked(RemoteApi.enabled(this));
@@ -213,6 +218,7 @@ public class SettingsActivity extends Activity {
         card.addView(remoteStatus);
         LinearLayout actions = new LinearLayout(this);
         addChip(actions, "保存并应用", () -> {
+            reconcileApiProfile();
             String base = remoteBaseEdit.getText().toString().trim();
             String model = remoteModelEdit.getText().toString().trim();
             String key = remoteKeyEdit.getText().toString().trim();
@@ -226,14 +232,59 @@ public class SettingsActivity extends Activity {
                 toast("API Key 不能包含换行");
                 return;
             }
-            App.prefs(this).edit().putString(RemoteApi.BASE, base)
-                    .putString(RemoteApi.KEY, key)
-                    .putString(RemoteApi.MODEL, model).putBoolean(RemoteApi.ENABLED, enabled).apply();
+            ApiProfiles.saveActive(this, new ApiProfiles.Config(base, key, model), enabled);
             refreshRemoteApi();
             toast(enabled ? "已切换为第三方 API" : "已切换为本地模型");
         });
         card.addView(actions);
         refreshRemoteApi();
+    }
+
+    private void chooseApiProvider() {
+        String[] labels = new String[RemoteApi.PROVIDERS.length + 1];
+        for (int i = 0; i < RemoteApi.PROVIDERS.length; i++) {
+            RemoteApi.ProviderPreset provider = RemoteApi.PROVIDERS[i];
+            labels[i] = provider.name + "\n" + provider.base;
+        }
+        labels[labels.length - 1] = "自定义地址（手动输入）";
+        new AlertDialog.Builder(this).setTitle("选择 API 服务商")
+                .setItems(labels, (dialog, which) -> {
+                    if (which == RemoteApi.PROVIDERS.length) {
+                        remoteBaseEdit.requestFocus();
+                        remoteBaseEdit.selectAll();
+                        InputMethodManager keyboard = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (keyboard != null) keyboard.showSoftInput(remoteBaseEdit, InputMethodManager.SHOW_IMPLICIT);
+                        return;
+                    }
+                    RemoteApi.ProviderPreset provider = RemoteApi.PROVIDERS[which];
+                    reconcileApiProfile();
+                    rememberApiDraft();
+                    ApiProfiles.Config config = ApiProfiles.load(this, provider.base);
+                    remoteEditingBase = provider.base;
+                    remoteBaseEdit.setText(provider.base);
+                    remoteKeyEdit.setText(config.key);
+                    remoteModelEdit.setText(config.model);
+                    remoteBaseEdit.setSelection(provider.base.length());
+                    toast(config.key.isEmpty() ? "已填入 " + provider.name + " 地址，填写配置后保存"
+                            : "已载入 " + provider.name + " 已保存的配置，点保存应用");
+                }).setNegativeButton("取消", null).show();
+    }
+
+    private void rememberApiDraft() {
+        ApiProfiles.remember(this, new ApiProfiles.Config(remoteEditingBase,
+                remoteKeyEdit.getText().toString(), remoteModelEdit.getText().toString()));
+    }
+
+    private void reconcileApiProfile() {
+        String base = remoteBaseEdit.getText().toString().trim();
+        if (base.equals(remoteEditingBase)) return;
+        rememberApiDraft();
+        if (!ApiProfiles.sameEndpoint(remoteEditingBase, base)) {
+            ApiProfiles.Config config = ApiProfiles.load(this, base);
+            remoteKeyEdit.setText(config.key);
+            remoteModelEdit.setText(config.model);
+        }
+        remoteEditingBase = base;
     }
 
     private EditText apiField(LinearLayout card, String label, String hint, String value, boolean secret) {
@@ -295,7 +346,7 @@ public class SettingsActivity extends Activity {
         });
 
         TextView tip = tv("用法：打开微信/QQ/小红书/抖音/飞书/Soul 的聊天窗口 → 调出Kern键盘 → 轻点 AI 候选发送，长按放入输入框编辑。\n" +
-                "如果自动读取不生效，先长按复制对方的消息，再点键盘上的「✨ AI 回复」。", 13, MUTED, false);
+                "如果自动读取不生效，点键盘上下文条的「查看/编辑」，导入对方消息并保存后再生成。", 13, MUTED, false);
         tip.setLineSpacing(dp(3), 1f);
         tip.setPadding(0, dp(10), 0, dp(2));
         card.addView(tip);
@@ -505,21 +556,7 @@ public class SettingsActivity extends Activity {
         tvClipCtx.setPadding(0, dp(4), 0, dp(6));
         card.addView(tvClipCtx);
 
-        clipAutoCheck = new CheckBox(this);
-        clipAutoCheck.setText("打开键盘时自动收集剪贴板（微信兜底）");
-        clipAutoCheck.setTextSize(14);
-        clipAutoCheck.setTextColor(TEXT);
-        clipAutoCheck.setPadding(0, dp(4), 0, dp(4));
-        clipAutoCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                App.prefs(SettingsActivity.this).edit()
-                        .putBoolean(ClipboardContext.PREF_AUTO_MERGE, isChecked).apply();
-            }
-        });
-        card.addView(clipAutoCheck);
-
-        TextView note = tv("微信读不到无障碍文本时，每次复制的聊天会累计到这个 App 的剪贴板上下文，下次生成继续使用；选中候选时也会把“我：...”补进去。开启自动收集后，每次打开键盘会把当前剪贴板合并进来；如果复制了敏感/非聊天内容，请关闭该开关。切换联系人/话题时建议手动清空。", 12, MUTED, false);
+        TextView note = tv("在聊天键盘上点「联系人 · N 条 · 查看/编辑」，可逐条查看、编辑、清空当前上下文，或查看最近一次实际请求与已学习的回复。\n重新进入聊天默认开独立会话；继续之前内容需在上下文页明确选择已有会话。上下文和学习样本都按会话隔离，旧版 App 级数据不会自动带入。剪贴板只在上下文页手动导入、核对并保存后使用。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(6));
         card.addView(note);
@@ -539,10 +576,7 @@ public class SettingsActivity extends Activity {
 
     private void refreshClipContext() {
         if (tvClipCtx == null) return;
-        tvClipCtx.setText("剪贴板累计: " + ClipboardContext.summary(this));
-        if (clipAutoCheck != null) {
-            clipAutoCheck.setChecked(ClipboardContext.isAutoMerge(this));
-        }
+        tvClipCtx.setText("上下文、剪贴板与学习样本已按会话隔离");
     }
 
     private void buildLocalApi() {
@@ -624,20 +658,20 @@ public class SettingsActivity extends Activity {
         card.addView(tvLearnCount);
 
         TextView note = tv("你自己输入的回复、编辑后的回复，以及直接采用的 AI 回复，在输入框发送后清空时记为「上下文 → 我的回复」样本，后续生成会检索相似样本作为参考。未发送的草稿不作为采纳样本。候选组分别记录选中、改写或忽略。全部保存在本机 SQLite。\n" +
-                "导出 JSONL 后可以在电脑上做 LoRA / 重排器训练，再把新 GGUF/适配器导回手机。", 12, MUTED, false);
+                "先点下面的预览，核对导出条数、时间、会话、上下文与最终回复，再保存 JSONL 文件；候选组还能看全部候选和反馈结果。", 12, MUTED, false);
         note.setLineSpacing(dp(2), 1f);
         note.setPadding(0, 0, 0, dp(8));
         card.addView(note);
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.END);
-        addChip(row, "导出样本", new Runnable() {
+        addChip(row, "预览 / 导出样本", new Runnable() {
             @Override
             public void run() {
                 exportTrainingData();
             }
         });
-        addChip(row, "导出候选组", new Runnable() {
+        addChip(row, "预览 / 导出候选组", new Runnable() {
             @Override
             public void run() {
                 exportGenerations();
@@ -1061,6 +1095,8 @@ public class SettingsActivity extends Activity {
                             public void run() {
                                 try {
                                     new ChatStore(SettingsActivity.this).clearAll();
+                                    ConversationContext.clearAll(SettingsActivity.this);
+                                    ClipboardContext.clearAll(SettingsActivity.this);
                                 } catch (Throwable ignored) {
                                 }
                                 runOnUiThread(new Runnable() {
@@ -1116,6 +1152,7 @@ public class SettingsActivity extends Activity {
                 try {
                     deleteRecursive(App.modelsDir(SettingsActivity.this));
                     new ChatStore(SettingsActivity.this).clearAll();
+                    ConversationContext.clearAll(SettingsActivity.this);
                     App.prefs(SettingsActivity.this).edit().clear().apply();
                 } catch (Throwable ignored) {
                 }
@@ -1123,6 +1160,7 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void run() {
                         toast("已清除全部本地数据；若要彻底清空，请现在卸载 App");
+                        remoteEditingBase = "";
                         if (remoteBaseEdit != null) remoteBaseEdit.setText("");
                         if (remoteKeyEdit != null) remoteKeyEdit.setText("");
                         if (remoteModelEdit != null) remoteModelEdit.setText("");
@@ -1206,30 +1244,14 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    private void exportTrainingData() {
-        try {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/json");
-            String name = "kern_training_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
-            i.putExtra(Intent.EXTRA_TITLE, name);
-            startActivityForResult(i, REQ_EXPORT);
-        } catch (Throwable e) {
-            toast("无法创建导出文件");
-        }
-    }
+    private void exportTrainingData() { openExportPreview(false); }
 
-    private void exportGenerations() {
-        try {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/json");
-            String name = "kern_generations_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".jsonl";
-            i.putExtra(Intent.EXTRA_TITLE, name);
-            startActivityForResult(i, REQ_EXPORT_GEN);
-        } catch (Throwable e) {
-            toast("无法创建导出文件");
-        }
+    private void exportGenerations() { openExportPreview(true); }
+
+    private void openExportPreview(boolean generations) {
+        Intent intent = new Intent(this, ExportPreviewActivity.class);
+        intent.putExtra("generations", generations);
+        startActivity(intent);
     }
 
     @Override
@@ -1237,91 +1259,11 @@ public class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
-        if (requestCode == REQ_EXPORT) {
-            doExport(uri);
-        } else if (requestCode == REQ_EXPORT_GEN) {
-            doExportGenerations(uri);
-        } else if (requestCode == REQ_IMPORT) {
+        if (requestCode == REQ_IMPORT) {
             doImport(uri);
         } else if (requestCode == REQ_IMPORT_RERANK) {
             doImportReranker(uri);
         }
-    }
-
-    private void doExport(final Uri uri) {
-        io.execute(new Runnable() {
-            @Override
-            public void run() {
-                int n = 0;
-                try {
-                    List<ChatStore.Example> all = new ChatStore(SettingsActivity.this).allExamples();
-                    OutputStream os = getContentResolver().openOutputStream(uri, "w");
-                    if (os == null) throw new IllegalStateException("无法写入");
-                    BufferedWriter w = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
-                    for (ChatStore.Example e : all) {
-                        w.write(e.toJsonLine());
-                        w.newLine();
-                        n++;
-                    }
-                    w.flush();
-                    w.close();
-                } catch (Throwable e) {
-                    final String msg = "导出失败：" + e.getMessage();
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            toast(msg);
-                        }
-                    });
-                    return;
-                }
-                final int count = n;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        toast("已导出 " + count + " 条样本");
-                    }
-                });
-            }
-        });
-    }
-
-    private void doExportGenerations(final Uri uri) {
-        io.execute(new Runnable() {
-            @Override
-            public void run() {
-                int n = 0;
-                try {
-                    List<ChatStore.Generation> all = new ChatStore(SettingsActivity.this).allGenerations();
-                    OutputStream os = getContentResolver().openOutputStream(uri, "w");
-                    if (os == null) throw new IllegalStateException("无法写入");
-                    BufferedWriter w = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
-                    for (ChatStore.Generation g : all) {
-                        w.write(g.toJsonLine());
-                        w.newLine();
-                        n++;
-                    }
-                    w.flush();
-                    w.close();
-                } catch (Throwable e) {
-                    final String msg = "导出失败：" + e.getMessage();
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            toast(msg);
-                        }
-                    });
-                    return;
-                }
-                final int count = n;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        toast("已导出 " + count + " 组候选");
-                    }
-                });
-            }
-        });
     }
 
     private void doImport(final Uri uri) {

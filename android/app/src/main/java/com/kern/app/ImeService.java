@@ -1,7 +1,5 @@
 package com.kern.app;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.inputmethodservice.InputMethodService;
@@ -13,7 +11,6 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.widget.HorizontalScrollView;
@@ -59,6 +56,11 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private int pendingSelectedIndex = -1;
     private String pendingSelectedText = null;
     private String activeApp = "";
+    private ConversationContext.Session conversation;
+    private String pendingScope;
+    private String externalDraft;
+    private long externalDraftAt;
+    private final ReplyDraftTracker draftTracker = new ReplyDraftTracker();
     private EditorInfo currentEditor;
     private String lastInputText = "";
     private String lastCapturedManualText = "";
@@ -68,25 +70,25 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private boolean userDeleting;
     private int editorSession;
     private boolean sending;
+    private int sendAttempt;
 
     private final Runnable inputWatcher = new Runnable() {
         @Override
         public void run() {
             if (!keyboardVisible) return;
+            ChatReaderService.refreshIfDue();
+            syncConversation();
             String now = currentInputText();
             if (now == null) {
                 main.postDelayed(this, 200);
                 return;
             }
-            if (!now.isEmpty()) {
-                if (draftContextJson == null && composing.length() == 0) {
-                    draftContextJson = currentContextJson();
-                }
-                lastInputText = now;
-            } else if (!lastInputText.isEmpty()) {
-                String sent = lastInputText;
-                lastInputText = "";
-                if (!userDeleting && composing.length() == 0) onInputCleared(sent);
+            String sent = draftTracker.observe(scope(), now, currentContextJson(), composing.length() > 0, userDeleting);
+            draftContextJson = draftTracker.context();
+            lastInputText = draftTracker.draft();
+            if (sent != null) {
+                onInputCleared(sent);
+                draftTracker.finish();
                 draftContextJson = null;
             }
             userDeleting = false;
@@ -100,7 +102,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (!keyboardVisible || generating) return;
             if (!App.autoSuggest(ImeService.this)) return;
             if (aiScroll != null && aiScroll.getVisibility() == View.VISIBLE) return;
-            if (store.getSnapshot(activeApp).isEmpty()) return;
+            ChatReaderService.refreshNow();
+            syncConversation();
+            if (contextMessages().isEmpty()) return;
             autoTried = true;
             generate(false);
         }
@@ -135,6 +139,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         candScroll = v.findViewById(R.id.candScroll);
         btnAi = v.findViewById(R.id.btnAi);
         tvContext = v.findViewById(R.id.tvContext);
+        tvContext.setOnClickListener(view -> openContext());
         keyboard = v.findViewById(R.id.keyboard);
         keyboard.setListener(this);
         keyboard.setState(KeyboardView.LAYOUT_QWERTY, false, cnMode ? "中" : "英");
@@ -160,12 +165,14 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        if (restarting && currentEditor != null && attribute != null
+        boolean sameEditor = restarting && currentEditor != null && attribute != null
                 && currentEditor.fieldId == attribute.fieldId
                 && currentEditor.inputType == attribute.inputType
                 && currentEditor.imeOptions == attribute.imeOptions
-                && java.util.Objects.equals(currentEditor.packageName, attribute.packageName)) {
+                && java.util.Objects.equals(currentEditor.packageName, attribute.packageName);
+        if (sameEditor && keyboardVisible) {
             currentEditor = attribute;
+            App.setActiveImePackage(activeApp);
             return;
         }
         editorSession++;
@@ -174,6 +181,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         currentEditor = attribute;
         activeApp = attribute != null && attribute.packageName != null ? attribute.packageName : "";
         App.setActiveImePackage(activeApp);
+        conversation = ConversationContext.begin(this, activeApp);
+        draftTracker.reset(scope());
+        externalDraft = null;
 
         cancelGeneration();
         finalizePendingGeneration();
@@ -195,10 +205,10 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         super.onStartInputView(info, restarting);
         currentEditor = info;
         keyboardVisible = true;
-        maybeMergeClipboardOnOpen();
         updateContextLabel();
         String initial = currentInputText();
         lastInputText = initial == null ? "" : initial;
+        draftTracker.remember(scope(), initial, currentContextJson());
         main.removeCallbacks(inputWatcher);
         main.postDelayed(inputWatcher, 500);
         main.removeCallbacks(autoRunnable);
@@ -254,6 +264,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         s.main.post(new Runnable() {
             @Override
             public void run() {
+                if (!pkg.equals(s.activeApp)) return;
+                s.syncConversation();
                 s.updateContextLabel();
                 if (App.autoSuggest(s) && s.keyboardVisible && !s.generating && !s.autoTried
                         && !s.isSensitive(s.currentEditor) && s.aiScroll != null
@@ -263,6 +275,68 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 }
             }
         });
+    }
+
+    static void onConversationResolved(String pkg, String scope) {
+        ImeService service = INSTANCE;
+        if (service == null || !pkg.equals(service.activeApp)) return;
+        service.syncConversation();
+    }
+
+    static boolean canReadChat(String pkg) {
+        ImeService service = INSTANCE;
+        return service != null && service.keyboardVisible && pkg.equals(service.activeApp)
+                && !service.isSensitive(service.currentEditor);
+    }
+
+    static void onExternalDraftChanged(String pkg, String text) {
+        ImeService service = INSTANCE;
+        if (service == null || !pkg.equals(service.activeApp) || service.isSensitive(service.currentEditor)) return;
+        service.syncConversation();
+        service.externalDraft = text.trim();
+        service.externalDraftAt = System.currentTimeMillis();
+        if (!service.externalDraft.isEmpty() && service.composing.length() == 0) {
+            service.lastInputText = service.externalDraft;
+            if (service.draftContextJson == null) service.draftContextJson = service.currentContextJson();
+            service.draftTracker.remember(service.scope(), service.externalDraft, service.draftContextJson);
+        }
+    }
+
+    private String scope() { return conversation == null ? "" : conversation.key; }
+
+    private void syncConversation() {
+        ConversationContext.Session latest = ConversationContext.current(activeApp);
+        if (latest == null) return;
+        if (conversation != null && latest.key.equals(conversation.key)) { conversation = latest; return; }
+        cancelGeneration();
+        finalizePendingGeneration();
+        editorSession++;
+        sending = false;
+        lastInputText = "";
+        externalDraft = null;
+        draftContextJson = null;
+        composing.setLength(0);
+        candidates.clear();
+        conversation = latest;
+        draftTracker.reset(scope());
+        autoTried = false;
+        clearAiBar();
+        renderCandidates();
+        updateContextLabel();
+    }
+
+    private List<ChatStore.Msg> contextMessages() {
+        return ConversationContext.messages(this, store, conversation);
+    }
+
+    private void openContext() {
+        if (conversation == null || isSensitive(currentEditor)) return;
+        cancelGeneration();
+        ConversationContext.resumeOnReturn(scope());
+        Intent intent = new Intent(this, ContextActivity.class);
+        intent.putExtra("scope", scope());
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(intent);
     }
 
     private boolean isSensitive(EditorInfo info) {
@@ -280,92 +354,68 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
 
     private void updateContextLabel() {
         if (tvContext == null) return;
-        List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
-        String label = App.appLabel(activeApp);
-        if (!msgs.isEmpty()) {
-            tvContext.setText(label + " · " + msgs.size() + " 条上下文");
-            return;
-        }
-        int clipCount = ClipboardContext.count(this, activeApp);
-        if (clipCount > 0) {
-            tvContext.setText(label + " · 剪贴板 " + clipCount + " 条");
-        } else {
-            tvContext.setText(label + (ChatReaderService.isEnabled(this) ? " · 无上下文" : " · 无障碍未开启"));
-        }
-    }
-
-    private void maybeMergeClipboardOnOpen() {
-        if (!ClipboardContext.isAutoMerge(this)) return;
-        if (isSensitive(currentEditor)) return;
-        if (!App.isTargetApp(activeApp)) return;
-        if (!store.getSnapshot(activeApp).isEmpty()) return;
-        List<ChatStore.Msg> batch = readClipboard();
-        if (batch.isEmpty()) return;
-        List<ChatStore.Msg> merged = ClipboardContext.merge(this, activeApp, batch);
-        if (!merged.isEmpty()) updateContextLabel();
+        String label = conversation == null ? App.appLabel(activeApp) : conversation.label();
+        tvContext.setText(label + " · " + contextMessages().size() + " 条 · 查看/编辑 ›");
     }
 
     private String currentInputText() {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return null;
+        if (ic == null) return recentExternalDraft();
         try {
             ExtractedText extracted = ic.getExtractedText(new ExtractedTextRequest(), 0);
             if (extracted != null && extracted.text != null && extracted.startOffset == 0) {
                 return extracted.text.toString().trim();
             }
-            CharSequence before = ic.getTextBeforeCursor(1200, 0);
-            CharSequence after = ic.getTextAfterCursor(400, 0);
-            if (before == null || after == null) return null;
+            CharSequence before = ic.getTextBeforeCursor(6001, 0);
+            CharSequence after = ic.getTextAfterCursor(6001, 0);
+            if (before == null || after == null) return recentExternalDraft();
+            if (before.length() >= 6001 || after.length() >= 6001) return null;
             String s = (before == null ? "" : before.toString())
                     + (after == null ? "" : after.toString());
             return s.trim();
         } catch (Throwable ignored) {
-            return null;
+            return recentExternalDraft();
         }
     }
 
-    private boolean hasChatContext() {
-        return !store.getSnapshot(activeApp).isEmpty()
-                || ClipboardContext.count(this, activeApp) > 0;
+    private String recentExternalDraft() {
+        return externalDraft != null && System.currentTimeMillis() - externalDraftAt < 1500 ? externalDraft : null;
     }
 
-    private boolean isClipboardMode() {
-        return store.getSnapshot(activeApp).isEmpty()
-                && ClipboardContext.count(this, activeApp) > 0;
+    private boolean hasChatContext() {
+        return !contextMessages().isEmpty();
     }
 
     /** A reply the user actually sent by typing, not one of our candidates. */
     private void captureManualReply(String text, boolean requireChatContext) {
         if (text == null || isSensitive(currentEditor)) return;
         String t = text.trim();
-        if (t.isEmpty() || t.length() > 600) return;
-        if (!App.isTargetApp(activeApp)) return;
-        if (requireChatContext && !hasChatContext()
+        if (t.isEmpty() || t.length() > 6000) return;
+        if (!App.isTargetApp(activeApp) || conversation == null) return;
+        if (requireChatContext && conversation.title.isEmpty() && !ConversationContext.edited(this, conversation)
+                && !hasChatContext()
                 && (draftContextJson == null || "[]".equals(draftContextJson))) return;
         long now = System.currentTimeMillis();
-        if (activeApp.equals(lastCapturedManualApp) && t.equals(lastCapturedManualText)
+        if (scope().equals(lastCapturedManualApp) && t.equals(lastCapturedManualText)
                 && now - lastCapturedManualTs < 2500) return;
-        lastCapturedManualApp = activeApp;
+        lastCapturedManualApp = scope();
         lastCapturedManualText = t;
         lastCapturedManualTs = now;
         recordExample(t);
-        if (isClipboardMode()) {
-            ClipboardContext.appendMine(this, activeApp, t);
-            updateContextLabel();
-        }
+        ConversationContext.appendMine(this, store, conversation, t);
+        updateContextLabel();
     }
 
     private void onInputCleared(String sent) {
         if (sent == null) return;
         captureManualReply(sent, !sending);
         finalizeGenerationOnSend(sent);
+        draftTracker.finish();
         sending = false;
     }
 
     private String currentContextJson() {
-        List<ChatStore.Msg> context = store.getSnapshot(activeApp);
-        if (context.isEmpty()) context = ClipboardContext.load(this, activeApp);
-        return ChatStore.snapshotJson(context);
+        return ChatStore.snapshotJson(contextMessages());
     }
 
     private int resolveSendAction(EditorInfo info) {
@@ -405,26 +455,29 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     /** A send request is learned only after the same editor is observed empty. */
     private void requestSend() {
         if (sending || isSensitive(currentEditor)) return;
+        final String startingScope = scope();
+        ChatReaderService.refreshNow();
+        syncConversation();
+        if (!startingScope.equals(scope())) { toast("会话已切换，请重新确认后发送"); return; }
         if (composing.length() > 0) commitFirstIfComposing();
         final String text = currentInputText();
-        if (text == null || text.isEmpty()) return;
+        if (text == null || text.isEmpty()) {
+            if (text == null) toast("读取不到当前草稿，无法自动发送");
+            return;
+        }
         final int session = editorSession;
         final String app = activeApp;
+        final String expectedScope = scope();
+        final int attempt = ++sendAttempt;
         lastInputText = text;
         if (draftContextJson == null) draftContextJson = currentContextJson();
         sending = true;
-        sendCurrentInput();
+        // Wait for the host app to expose its send control after commitText.
+        // Retry discovery only; never click twice or mix a click with an editor
+        // action after it was dispatched (some hosts send asynchronously).
+        trySendControl(text, app, expectedScope, session, attempt, 0);
         main.postDelayed(() -> {
-            if (session != editorSession || !app.equals(activeApp) || !sending) return;
-            String remaining = currentInputText();
-            if (text.equals(remaining)) {
-                // A number of chat apps acknowledge editor actions without sending.
-                // Click only a visible send control beside the exact matching draft.
-                ChatReaderService.sendMessage(app, text);
-            }
-        }, 280);
-        main.postDelayed(() -> {
-            if (session != editorSession || !sending) return;
+            if (session != editorSession || attempt != sendAttempt || !sending) return;
             String remaining = currentInputText();
             if (remaining != null && remaining.isEmpty()) {
                 onInputCleared(text);
@@ -434,12 +487,26 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                 toast("未能发送，内容已保留在输入框，可点聊天 App 的发送");
             }
             sending = false;
-        }, 1500);
+        }, 2500);
+    }
+
+    private void trySendControl(String text, String app, String expectedScope, int session, int attempt, int retry) {
+        main.postDelayed(() -> {
+            if (session != editorSession || attempt != sendAttempt || !sending
+                    || !expectedScope.equals(scope()) || !ConversationContext.isCurrent(expectedScope)) return;
+            String remaining = currentInputText();
+            if (!text.equals(remaining)) return;
+            if (ChatReaderService.sendMessage(app, expectedScope, text)) return;
+            if (retry < 2) trySendControl(text, app, expectedScope, session, attempt, retry + 1);
+            else if (ConversationContext.isCurrent(expectedScope)) sendCurrentInput();
+        }, retry == 0 ? 160 : 300);
     }
 
     private void rememberDraft() {
         String text = currentInputText();
         if (text == null) return;
+        draftTracker.beforeInput(draftContextJson);
+        draftTracker.remember(scope(), text, currentContextJson());
         lastInputText = text;
         if (!text.isEmpty() && draftContextJson == null && composing.length() == 0) {
             draftContextJson = currentContextJson();
@@ -463,6 +530,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (composing.length() == 0 && draftContextJson == null) draftContextJson = currentContextJson();
+        draftTracker.beforeInput(draftContextJson);
         userDeleting = false;
         if (code.startsWith("sym:")) {
             commitSymbol(code.substring(4));
@@ -706,9 +774,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     }
 
     private void recordExample(String reply) {
-        if (!App.isTargetApp(activeApp)) return;
+        if (!App.isTargetApp(activeApp) || conversation == null) return;
         final String ctx = draftContextJson != null ? draftContextJson : currentContextJson();
-        final String app = activeApp;
+        final String app = scope();
         final String text = reply;
         io.execute(new Runnable() {
             @Override
@@ -726,6 +794,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         pendingGenId = -1;
         pendingSelectedIndex = -1;
         pendingSelectedText = null;
+        pendingScope = null;
         store.updateGeneration(id, selected, null, "ignored");
     }
 
@@ -733,11 +802,13 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
     private void finalizeGenerationOnSend(String finalText) {
         long id = pendingGenId;
         if (id < 0) return;
+        if (!scope().equals(pendingScope)) { finalizePendingGeneration(); return; }
         int selected = pendingSelectedIndex;
         String selectedText = pendingSelectedText;
         pendingGenId = -1;
         pendingSelectedIndex = -1;
         pendingSelectedText = null;
+        pendingScope = null;
         if (selected >= 0) {
             if (finalText != null && selectedText != null
                     && !finalText.trim().equals(selectedText.trim())) {
@@ -774,6 +845,9 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (userTriggered) showAiStatus("密码或隐私输入框不使用 AI 回复");
             return;
         }
+        ChatReaderService.refreshNow();
+        syncConversation();
+        if (conversation == null) return;
         // Close the previous group without treating an unsent draft as accepted.
         finalizePendingGeneration();
         final boolean remote = RemoteApi.enabled(this);
@@ -787,33 +861,21 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             if (userTriggered) showAiStatus("上一轮还在收尾，稍等一下");
             return;
         }
-        List<ChatStore.Msg> msgs = store.getSnapshot(activeApp);
-        boolean fromClipboard = false;
+        List<ChatStore.Msg> msgs = contextMessages();
         if (msgs.isEmpty()) {
-            List<ChatStore.Msg> batch = userTriggered
-                    ? readClipboard() : new ArrayList<ChatStore.Msg>();
-            List<ChatStore.Msg> buffered = ClipboardContext.merge(this, activeApp, batch);
-            if (!buffered.isEmpty()) {
-                msgs = buffered;
-                fromClipboard = true;
-            }
-        }
-        if (msgs.isEmpty()) {
-            if (userTriggered) showAiStatus("没读到聊天记录：在「Kern」里开启无障碍，或先复制聊天记录");
+            if (userTriggered) { showAiStatus("当前会话没有上下文，点右侧「查看/编辑」导入或编辑"); openContext(); }
             return;
         }
-        if (fromClipboard) {
-            toast("已累计剪贴板上下文 " + msgs.size() + " 条");
-            updateContextLabel();
-        }
         final String contextJson = ChatStore.snapshotJson(msgs);
-        List<ChatStore.Example> examples = store.similarExamples(activeApp, contextJson, 3, 80);
+        final String generationScope = scope();
+        List<ChatStore.Example> examples = store.similarExamples(generationScope, contextJson, 3, 80);
         boolean thinking = !remote && ModelManager.isThinking(id);
         final org.json.JSONArray messages = PromptBuilder.messages(msgs, examples, thinking,
                 ReplyStyle.current(this),
                 App.prefs(this).getString(ReplyStyle.PREF_INSTRUCTION, ""),
                 App.prefs(this).getString(ReplyStyle.PREF_EXAMPLES, ""));
         final String prompt = PromptBuilder.chatMl(messages);
+        ConversationContext.savePrompt(this, conversation, prompt == null ? "" : prompt);
         if (prompt == null) {
             if (userTriggered) showAiStatus("上下文为空");
             return;
@@ -856,7 +918,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                         main.post(new Runnable() {
                             @Override
                             public void run() {
-                                if (seq != genSeq) return;
+                                syncConversation();
+                                if (seq != genSeq || !generationScope.equals(scope())) return;
                                 generating = false;
                                 if (btnAi != null) btnAi.setText("✨ AI 回复");
                                 if (code == -4) {
@@ -892,7 +955,8 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
                                             main.post(new Runnable() {
                                                 @Override
                                                 public void run() {
-                                                    if (seq != genSeq) return;
+                                                    syncConversation();
+                                                    if (seq != genSeq || !generationScope.equals(scope())) return;
                                                     showAiCards(ordered, contextJson);
                                                 }
                                             });
@@ -908,46 +972,6 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (remote) RemoteApi.submit(this, messages, listener);
         else ReplyEngine.get().submit(path, prompt, 220, 0.8f,
                 App.contextSize(this), App.threadCount(this), listener);
-    }
-
-    private List<ChatStore.Msg> readClipboard() {
-        ArrayList<ChatStore.Msg> out = new ArrayList<>();
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null || !cm.hasPrimaryClip()) return out;
-            ClipData clip = cm.getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) return out;
-            CharSequence cs = clip.getItemAt(0).coerceToText(this);
-            if (cs == null) return out;
-            String text = cs.toString().trim();
-            if (text.length() < 2) return out;
-            long now = System.currentTimeMillis();
-            String[] lines = text.split("\\r?\\n");
-            for (String line : lines) {
-                line = line.trim();
-                if (line.isEmpty()) continue;
-                boolean mine;
-                String content = line;
-                if (line.startsWith("我：") || line.startsWith("我:")) {
-                    mine = true;
-                    content = line.substring(2).trim();
-                } else if (line.startsWith("对方：") || line.startsWith("对方:")
-                        || line.startsWith("他：") || line.startsWith("她：")) {
-                    mine = false;
-                    content = line.substring(2).trim();
-                } else {
-                    mine = false;
-                }
-                if (content.isEmpty()) continue;
-                if (content.length() > 200) content = content.substring(0, 200);
-                out.add(new ChatStore.Msg(mine, content, now));
-            }
-            if (out.isEmpty()) out.add(new ChatStore.Msg(false, text.length() > 1200 ? text.substring(0, 1200) : text, now));
-            if (out.size() > 12) out = new ArrayList<>(out.subList(out.size() - 12, out.size()));
-        } catch (Throwable e) {
-            Log.w(TAG, "readClipboard", e);
-        }
-        return out;
     }
 
     private void clearAiBar() {
@@ -984,14 +1008,16 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         pendingGenId = -1;
         pendingSelectedIndex = -1;
         pendingSelectedText = null;
+        pendingScope = scope();
         if (App.isTargetApp(activeApp)) {
-            pendingGenId = store.recordGenerationStart(activeApp, contextJson, cards);
+            pendingGenId = store.recordGenerationStart(scope(), contextJson, cards);
         }
         aiStatusView = null;
         aiBar.removeAllViews();
         for (int i = 0; i < cards.size(); i++) {
             final int index = i;
             final String s = cards.get(i);
+            final String cardScope = scope();
             TextView tv = new TextView(this);
             tv.setText(s);
             tv.setTextSize(15);
@@ -1008,13 +1034,13 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    insertAi(s, index, true);
+                    insertAi(s, index, true, cardScope);
                 }
             });
             tv.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View view) {
-                    insertAi(s, index, false);
+                    insertAi(s, index, false, cardScope);
                     return true;
                 }
             });
@@ -1029,7 +1055,13 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         if (aiScroll != null) aiScroll.setVisibility(View.VISIBLE);
     }
 
-    private void insertAi(String text, int index, boolean wantSend) {
+    private void insertAi(String text, int index, boolean wantSend, String cardScope) {
+        ChatReaderService.refreshNow();
+        syncConversation();
+        if (!cardScope.equals(scope()) || !ConversationContext.isCurrent(cardScope)) {
+            toast("会话已切换，请重新生成回复");
+            return;
+        }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null || sending || isSensitive(currentEditor)) return;
         if (draftContextJson == null) draftContextJson = currentContextJson();
@@ -1066,6 +1098,7 @@ public class ImeService extends InputMethodService implements KeyboardView.Liste
         pendingSelectedIndex = index;
         pendingSelectedText = text;
         lastInputText = text;
+        draftTracker.remember(scope(), text, draftContextJson);
         clearAiBar();
         if (wantSend) requestSend();
         // Long-press leaves the full draft in the chat editor for normal editing.

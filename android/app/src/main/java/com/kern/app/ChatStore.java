@@ -168,6 +168,22 @@ public final class ChatStore {
         return 0;
     }
 
+    public synchronized int countExamples(String scope) {
+        try (Cursor cursor = db().rawQuery("select count(*) from examples where app=?", new String[]{scope})) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
+    public synchronized List<Example> recentExamples(String scope, int limit) {
+        List<Example> examples = new ArrayList<>();
+        try (Cursor cursor = db().query("examples", new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
+                "app=?", new String[]{scope}, null, null, "id DESC", String.valueOf(Math.max(1, Math.min(20, limit))))) {
+            while (cursor.moveToNext()) examples.add(new Example(cursor.getLong(0), cursor.getString(1),
+                    cursor.getString(2), cursor.getString(3), cursor.getInt(4) == 1, cursor.getLong(5)));
+        }
+        return examples;
+    }
+
     public synchronized List<Example> allExamples() {
         ArrayList<Example> out = new ArrayList<>();
         try (Cursor c = db().query("examples", new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
@@ -188,7 +204,7 @@ public final class ChatStore {
     public synchronized List<Example> similarExamples(String app, String queryContextJson, int limit, int pool) {
         ArrayList<Example> poolList = new ArrayList<>();
         try (Cursor c = db().query("examples", new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
-                "accepted=1", null, null, null, "id DESC", String.valueOf(pool))) {
+                "accepted=1 AND app=?", new String[]{app}, null, null, "id DESC", String.valueOf(pool))) {
             while (c.moveToNext()) {
                 poolList.add(new Example(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4) == 1, c.getLong(5)));
             }
@@ -222,6 +238,14 @@ public final class ChatStore {
         ArrayList<Example> out = new ArrayList<>();
         for (int i = 0; i < scored.size() && out.size() < limit; i++) {
             if (scores.get(i) > 0.05) out.add(scored.get(i));
+        }
+        // With little or no captured context, still honor the user's most
+        // recent phrasing inside THIS scope. Never fall back to another chat.
+        if (out.isEmpty()) {
+            for (Example example : poolList) {
+                if (out.size() >= Math.min(limit, 2)) break;
+                out.add(example);
+            }
         }
         return out;
     }
@@ -282,6 +306,38 @@ public final class ChatStore {
             Log.e(TAG, "allGenerations failed", e);
         }
         return out;
+    }
+
+    /** Single ordered cursor creates an immutable export, without loading all rows into RAM. */
+    public synchronized int writeExport(boolean generations, java.io.Writer writer) throws java.io.IOException {
+        int count = 0;
+        if (generations) {
+            try (Cursor cursor = db().query("generations",
+                    new String[]{"id", "app", "context_json", "candidates_json", "selected_index", "final_text", "outcome", "ts"},
+                    null, null, null, null, "id ASC")) {
+                while (cursor.moveToNext()) {
+                    Generation record = new Generation(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                            cursor.getString(3), cursor.getInt(4), cursor.getString(5), cursor.getString(6), cursor.getLong(7));
+                    writer.write(record.toJsonLine());
+                    writer.write('\n');
+                    count++;
+                }
+            }
+        } else {
+            try (Cursor cursor = db().query("examples",
+                    new String[]{"id", "app", "context_json", "reply", "accepted", "ts"},
+                    null, null, null, null, "id ASC")) {
+                while (cursor.moveToNext()) {
+                    Example record = new Example(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                            cursor.getString(3), cursor.getInt(4) == 1, cursor.getLong(5));
+                    writer.write(record.toJsonLine());
+                    writer.write('\n');
+                    count++;
+                }
+            }
+        }
+        writer.flush();
+        return count;
     }
 
     public synchronized void clearAll() {

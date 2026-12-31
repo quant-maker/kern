@@ -10,20 +10,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Multi-turn clipboard fallback context. One independent buffer per chat app.
+ * Multi-turn clipboard fallback context. Callers must pass a conversation scope.
  * This is deliberately local-only and only grows when the user actually uses
  * the clipboard fallback in Kern.
  */
 public final class ClipboardContext {
     private static final String PREFIX = "clip_ctx_";
     private static final int MAX_MESSAGES = 30;
-    public static final String PREF_AUTO_MERGE = "clip_auto_merge";
 
     private ClipboardContext() {}
-
-    public static boolean isAutoMerge(Context c) {
-        return App.prefs(c).getBoolean(PREF_AUTO_MERGE, false);
-    }
 
     public static List<ChatStore.Msg> load(Context c, String app) {
         ArrayList<ChatStore.Msg> out = new ArrayList<>();
@@ -112,6 +107,10 @@ public final class ClipboardContext {
             e.apply();
         } catch (Throwable ignored) {
         }
+    }
+
+    public static void clear(Context c, String scope) {
+        App.prefs(c).edit().remove(PREFIX + scope).apply();
     }
 
     private static void save(Context c, String app, List<ChatStore.Msg> msgs) {

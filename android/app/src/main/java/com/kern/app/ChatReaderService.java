@@ -14,8 +14,6 @@ import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 /**
@@ -33,7 +31,6 @@ public class ChatReaderService extends AccessibilityService {
                     "已读|未读|朋友圈|视频通话|语音通话|直播|看一看|搜一搜|发现|通讯录|我|微信|QQ|小红书|抖音|飞书|Soul)$");
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService dbExec = Executors.newSingleThreadExecutor();
     private final Runnable doCapture = new Runnable() {
         @Override
         public void run() {
@@ -50,11 +47,27 @@ public class ChatReaderService extends AccessibilityService {
         if (s != null) s.schedule();
     }
 
+    public static void refreshNow() {
+        ChatReaderService service = instance;
+        if (service != null) {
+            service.main.removeCallbacks(service.doCapture);
+            service.lastCaptureAt = 0;
+            service.captureNow();
+        }
+    }
+
+    public static void refreshIfDue() {
+        ChatReaderService service = instance;
+        if (service != null && System.currentTimeMillis() - service.lastCaptureAt > 700) service.captureNow();
+    }
+
     /** Called only by a direct user send gesture in Kern. Never searches other apps. */
-    public static boolean sendMessage(String pkg, String expectedDraft) {
+    public static boolean sendMessage(String pkg, String scope, String expectedDraft) {
         ChatReaderService service = instance;
         if (service == null || !App.isTargetApp(pkg)
-                || !pkg.equals(App.getActiveImePackage())) return false;
+                || !pkg.equals(App.getActiveImePackage()) || !ConversationContext.isCurrent(scope)) return false;
+        refreshNow();
+        if (!ConversationContext.isCurrent(scope)) return false;
         try {
             List<AccessibilityWindowInfo> windows = service.getWindows();
             if (windows == null) return false;
@@ -70,12 +83,13 @@ public class ChatReaderService extends AccessibilityService {
                 Rect editor = new Rect();
                 editors.get(0).getBoundsInScreen(editor);
                 List<AccessibilityNodeInfo> adjacent = new ArrayList<>();
-                int tolerance = Math.round(72 * service.getResources().getDisplayMetrics().density);
                 for (AccessibilityNodeInfo sender : senders) {
                     Rect bounds = new Rect();
                     sender.getBoundsInScreen(bounds);
-                    if (Math.abs(bounds.centerY() - editor.centerY()) <= tolerance
-                            && bounds.left >= editor.centerX()) adjacent.add(sender);
+                    if (SendControlPolicy.adjacent(editor.left, editor.top, editor.right, editor.bottom,
+                            bounds.left, bounds.top, bounds.right, bounds.bottom,
+                            service.getResources().getDisplayMetrics().widthPixels)
+                            && !adjacent.contains(sender)) adjacent.add(sender);
                 }
                 if (adjacent.size() == 1) {
                     return adjacent.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -93,12 +107,14 @@ public class ChatReaderService extends AccessibilityService {
         if (node == null || depth > 60 || ++visited[0] > 1200 || !node.isVisibleToUser()) return;
         CharSequence text = node.getText();
         CharSequence description = node.getContentDescription();
-        if (node.isEditable() && text != null && draft.equals(text.toString().trim())
+        boolean editable = node.isEditable() || node.getClassName() != null
+                && node.getClassName().toString().contains("EditText");
+        if (editable && text != null && draft.equals(text.toString().trim())
                 && node.isEnabled()) editors.add(node);
         String label = text == null || text.length() == 0
                 ? (description == null ? "" : description.toString().trim()) : text.toString().trim();
-        if (!node.isEditable() && ("发送".equals(label) || "发送消息".equals(label)
-                || "Send".equalsIgnoreCase(label) || "Send message".equalsIgnoreCase(label))) {
+        String id = node.getViewIdResourceName();
+        if (!editable && SendControlPolicy.matches(label, description == null ? null : description.toString(), id)) {
             AccessibilityNodeInfo click = node;
             for (int i = 0; i < 3 && click != null && !click.isClickable(); i++) click = click.getParent();
             if (click != null && click.isClickable() && click.isEnabled()
@@ -123,6 +139,7 @@ public class ChatReaderService extends AccessibilityService {
         if (info != null) {
             info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
                     | AccessibilityEvent.TYPE_VIEW_SCROLLED;
             info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                     | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -135,7 +152,6 @@ public class ChatReaderService extends AccessibilityService {
     @Override
     public void onDestroy() {
         instance = null;
-        dbExec.shutdownNow();
         super.onDestroy();
     }
 
@@ -149,7 +165,28 @@ public class ChatReaderService extends AccessibilityService {
         String pkg = event.getPackageName().toString();
         if (!App.isTargetApp(pkg)) return;
         // Only capture while the user is actually typing in this chat with our IME.
-        if (!pkg.equals(App.getActiveImePackage())) return;
+        if (!pkg.equals(App.getActiveImePackage()) || !ImeService.canReadChat(pkg)) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            String windowClass = event.getClassName() == null ? "" : event.getClassName().toString();
+            boolean overlay = windowClass.startsWith("android.widget.") || windowClass.startsWith("android.view.")
+                    || windowClass.contains("Popup") || windowClass.contains("Dialog");
+            ConversationContext.Session previous = ConversationContext.current(pkg);
+            if (previous != null && !overlay) {
+                ConversationContext.Session next = ConversationContext.newSession(this, pkg);
+                ImeService.onConversationResolved(pkg, next.key);
+            }
+        }
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            AccessibilityNodeInfo source = event.getSource();
+            if (source != null && source.isFocused() && (source.isEditable() || source.getClassName() != null
+                    && source.getClassName().toString().contains("EditText"))) {
+                CharSequence content = source.getText();
+                if (content != null) {
+                    refreshNow();
+                    ImeService.onExternalDraftChanged(pkg, content.toString());
+                }
+            }
+        }
         schedule();
     }
 
@@ -174,12 +211,15 @@ public class ChatReaderService extends AccessibilityService {
         lastCaptureAt = now;
 
         final String pkg = App.getActiveImePackage();
-        if (pkg == null || !App.isTargetApp(pkg)) return;
+        if (pkg == null || !App.isTargetApp(pkg) || !ImeService.canReadChat(pkg)) return;
+        ConversationContext.Session session = ConversationContext.current(pkg);
+        if (session == null) return;
 
         final ArrayList<Row> rows = new ArrayList<>();
         int windowCount = 0;
         int targetWindowCount = 0;
         StringBuilder winDebug = new StringBuilder();
+        AccessibilityNodeInfo selectedRoot = null;
         try {
             List<AccessibilityWindowInfo> windows = getWindows();
             if (windows != null) {
@@ -192,36 +232,50 @@ public class ChatReaderService extends AccessibilityService {
                             .append(p == null ? "?" : p.toString()).append(';');
                     if (root == null) continue;
                     if (p == null || !pkg.contentEquals(p)) continue;
-                    if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-                    targetWindowCount++;
-                    collect(root, rows, 0);
+                    if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    if (selectedRoot == null || root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) != null) {
+                        selectedRoot = root;
+                    }
                 }
             }
         } catch (Throwable e) {
             Log.w(TAG, "getWindows failed", e);
         }
         // Some devices only expose the active window; try it as a fallback.
-        if (rows.isEmpty()) {
+        if (selectedRoot == null) {
             try {
                 AccessibilityNodeInfo root = getRootInActiveWindow();
                 if (root != null) {
                     CharSequence p = root.getPackageName();
                     if (p != null && pkg.contentEquals(p)) {
-                        targetWindowCount++;
-                        collect(root, rows, 0);
+                        selectedRoot = root;
                     }
                 }
             } catch (Throwable e) {
                 Log.w(TAG, "active window fallback failed", e);
             }
         }
+        if (selectedRoot != null) {
+            targetWindowCount++;
+            List<TitleNode> titles = new ArrayList<>();
+            findTitles(selectedRoot, titles, 0, new int[]{0});
+            String title = titles.isEmpty() ? "" : titles.get(0).text;
+            session = ConversationContext.observeTitle(this, session.key, title);
+            if (session == null) return;
+            ImeService.onConversationResolved(pkg, session.key);
+            collect(selectedRoot, rows, 0);
+            // Only expose drafts from a focused editable in the selected chat window.
+            AccessibilityNodeInfo focused = selectedRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (focused != null && focused.getText() != null && (focused.isEditable()
+                    || focused.getClassName() != null && focused.getClassName().toString().contains("EditText"))) {
+                ImeService.onExternalDraftChanged(pkg, focused.getText().toString());
+            }
+        }
+        final String scope = session.key;
         Log.i(TAG, "capture " + pkg + " windows=" + windowCount
                 + " targets=" + targetWindowCount + " rows=" + rows.size());
         App.prefs(this).edit().putString("debug_windows", winDebug.toString()).apply();
-        if (rows.size() < 2) {
-            setNoCaptureDebug(pkg, windowCount, targetWindowCount, rows.size());
-            return;
-        }
+        if (rows.isEmpty()) setNoCaptureDebug(pkg, windowCount, targetWindowCount, rows.size());
 
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         if (screenWidth <= 0) screenWidth = 1080;
@@ -231,6 +285,8 @@ public class ChatReaderService extends AccessibilityService {
         String prev = null;
         for (Row r : rows) {
             String t = r.text;
+            int headerBottom = Math.round(getResources().getDisplayMetrics().heightPixels * .16f);
+            if (r.top < headerBottom) continue;
             if (t.equals(prev)) continue;
             if (NOISE.matcher(t).matches()) continue;
             if (t.length() > 800) t = t.substring(0, 800);
@@ -241,7 +297,7 @@ public class ChatReaderService extends AccessibilityService {
 
         final ArrayList<ChatStore.Msg> msgs = new ArrayList<>();
         final StringBuilder hash = new StringBuilder();
-        hash.append(pkg).append('|');
+        hash.append(scope).append('|');
         long ts = System.currentTimeMillis();
         for (Row r : cleaned) {
             int cx = (r.left + r.right) / 2;
@@ -250,7 +306,8 @@ public class ChatReaderService extends AccessibilityService {
             hash.append(mine ? '1' : '0').append(r.text).append('\n');
         }
         final String h = Integer.toHexString(hash.toString().hashCode());
-        if (h.equals(lastHash)) return;
+        List<ChatStore.Msg> stored = store.getSnapshot(scope);
+        if (h.equals(lastHash) && ChatStore.snapshotJson(stored).equals(ChatStore.snapshotJson(msgs))) return;
         lastHash = h;
 
         final String debug = buildDebug(pkg, msgs);
@@ -261,18 +318,41 @@ public class ChatReaderService extends AccessibilityService {
                 .putString("debug_capture_app", pkg)
                 .apply();
 
-        dbExec.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    store.saveSnapshot(pkg, msgs);
-                } catch (Throwable e) {
-                    Log.e(TAG, "saveSnapshot failed", e);
-                }
-                // notify only after the DB write, so the IME reads fresh context
-                ImeService.onContextUpdated(pkg);
+        // Identity and snapshot update are ordered on the accessibility main thread.
+        // Empty captures replace stale captures as well.
+        if (ConversationContext.isCurrent(scope)) {
+            store.saveSnapshot(scope, msgs);
+            ImeService.onContextUpdated(pkg);
+        }
+    }
+
+    private static final class TitleNode {
+        final String text;
+        final int score;
+        TitleNode(String text, int score) { this.text = text; this.score = score; }
+    }
+
+    private void findTitles(AccessibilityNodeInfo node, List<TitleNode> titles, int depth, int[] visited) {
+        if (node == null || depth > 50 || ++visited[0] > 1000 || !node.isVisibleToUser()) return;
+        CharSequence text = node.getText();
+        if (!node.isEditable() && text != null && node.getChildCount() == 0) {
+            String value = text.toString().trim();
+            Rect bounds = new Rect();
+            node.getBoundsInScreen(bounds);
+            int width = getResources().getDisplayMetrics().widthPixels;
+            int height = getResources().getDisplayMetrics().heightPixels;
+            String id = node.getViewIdResourceName();
+            boolean titleId = id != null && id.toLowerCase(java.util.Locale.ROOT).matches(".*(?:title|toolbar_name|chat_name|contact_name|conversation_name).*");
+            boolean centered = bounds.centerX() > width * .25 && bounds.centerX() < width * .75;
+            if (value.length() > 0 && value.length() <= 80 && !NOISE.matcher(value).matches()
+                    && !value.matches("[0-9:： .%]+") && bounds.top > height * .025
+                    && bounds.bottom < height * .16 && (titleId || centered)) {
+                int score = (titleId ? 10000 : 0) - bounds.top;
+                titles.add(new TitleNode(value, score));
+                java.util.Collections.sort(titles, (a, b) -> Integer.compare(b.score, a.score));
             }
-        });
+        }
+        for (int i = 0; i < node.getChildCount(); i++) findTitles(node.getChild(i), titles, depth + 1, visited);
     }
 
     private void setNoCaptureDebug(String pkg, int windowCount, int targetWindowCount, int rowsCount) {
@@ -289,7 +369,7 @@ public class ChatReaderService extends AccessibilityService {
     }
 
     private void collect(AccessibilityNodeInfo node, List<Row> out, int depth) {
-        if (node == null || depth > 80 || out.size() > 900) return;
+        if (node == null || depth > 80 || out.size() > 900 || !node.isVisibleToUser()) return;
         CharSequence txt = node.getText();
         if (txt == null || txt.length() == 0) txt = node.getContentDescription();
         if (txt != null) {
@@ -301,7 +381,7 @@ public class ChatReaderService extends AccessibilityService {
                     boolean editable = node.isEditable();
                     CharSequence cls = node.getClassName();
                     if (cls != null && cls.toString().contains("EditText")) editable = true;
-                    if (!editable) out.add(new Row(s, r.top, r.left, r.right));
+                    if (!editable && node.getChildCount() == 0) out.add(new Row(s, r.top, r.left, r.right));
                 }
             }
         }
